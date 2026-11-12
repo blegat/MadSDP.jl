@@ -29,7 +29,7 @@ end
 function lro_model(L)
     n = size(L, 1)
     A = [sparse([j], [j], [1.0], n, n) for _ in 1:1, j in 1:n]
-    return LRO.Model(
+    return LRO.DualModel(
         [sparse(-L)],
         A,
         ones(n),
