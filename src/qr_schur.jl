@@ -39,7 +39,7 @@ function factorize_schur!(
         for idx in LRO.matrix_indices(model)
             entries = Tuple{Int,Matrix{T}}[]
             for j in 1:solver.m
-                A = LRO.jac(model, j, idx)
+                A = LRO.coefficient(model, j, idx)
                 if !iszero(A)
                     push!(entries, (j, Matrix(A)))
                 end
@@ -158,9 +158,10 @@ function solve_directions!(
         LinearAlgebra.mul!(b.buf, G, b.buf2)
         LinearAlgebra.mul!(b.work.delX, b.buf, G')
         _symmetrize!(b.work.delX)
-        AT = LRO.unsafe_jtprod(solver.model, solver.dely, LRO.MatrixIndex(i))
+        # `LRO.unsafe_jprod` gives `-A*(Δy)`.
+        J_dy = LRO.unsafe_jprod(solver.model, solver.dely, LRO.MatrixIndex(i))
         copyto!(b.work.delS, b.Rd)
-        _axpy_sparse_dense!(b.work.delS, -one(T), AT)
+        _axpy_sparse_dense!(b.work.delS, one(T), J_dy)
         _symmetrize!(b.work.delS)
         offset += b.n * (b.n + 1) ÷ 2
     end

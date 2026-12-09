@@ -165,10 +165,11 @@ end
 end
 
 @testset "Schur workspace policy" begin
-    model = example(; scalars = 2)
-    full = LRO.BufferedDualModel(model, 8)
-    lean = LRO.BufferedDualModel(model, 8; schur = false)
-    for input in (model, full, lean),
+    dual = example(; scalars = 2)
+    model = LRO.primal_model(dual)
+    full = LRO.ModelWorkspace(model)
+    lean = LRO.ModelWorkspace(model; schur = false)
+    for input in (dual, model, full, lean),
         schur in
         (MadSDP.QRSchur(), MadSDP.DenseCholesky(), MadSDP.MadNLPSchur())
 
@@ -176,9 +177,9 @@ end
             MadSDP.MadSDPSolver(input; schur, step = MadSDP.CholeskyBacktrack())
         @test solver.model.model === model
         @test isnothing(solver.model.schur_buffer) == (schur isa MadSDP.QRSchur)
-        if input isa LRO.BufferedDualModel
+        if input isa LRO.ModelWorkspace
             @test solver.model.jprod_buffer === input.jprod_buffer
-            @test solver.model.jtprod_buffer === input.jtprod_buffer
+            @test solver.model.coefficient_buffer === input.coefficient_buffer
         end
         MadSDP.solve!(solver; verbose = false)
         @test solver.status == MadNLP.SOLVE_SUCCEEDED

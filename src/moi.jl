@@ -35,23 +35,31 @@ Thin `SolverCore.AbstractOptimizationSolver` wrapper around `MadSDPSolver` so
 that `LowRankOpt.Optimizer` can drive the IPM and expose the result through
 MathOptInterface.
 
-`LowRankOpt.Optimizer` only gives its solver options to `SolverCore.solve!`
-so the `MadSDPSolver` is created there. This allows to choose the components
-from JuMP, e.g., with `set_attribute(model, "direction", MadSDP.HKM())`.
+`LowRankOpt.Optimizer` gives its `dense_condition` to this constructor and
+its solver options to `SolverCore.solve!` so the `MadSDPSolver` is created
+there. This allows to choose the components from JuMP, e.g., with
+`set_attribute(model, "direction", MadSDP.HKM())`.
 """
-mutable struct Solver{T,M} <: SolverCore.AbstractOptimizationSolver
+mutable struct Solver{T,M,D} <: SolverCore.AbstractOptimizationSolver
     model::M
+    dense_condition::D
     inner::Any
     stats::SolverCore.GenericExecutionStats{T,Vector{T},Vector{T},Any}
 end
 
 function Solver(
     src::Union{LRO.Model{T},LRO.AbstractDualModel{T}};
+    dense_condition = LRO.default_dense_condition(),
     kws...,
 ) where {T}
     model = LRO.primal_model(src)
     stats = SolverCore.GenericExecutionStats(model)
-    return Solver{T,typeof(model)}(model, nothing, stats)
+    return Solver{T,typeof(model),typeof(dense_condition)}(
+        model,
+        dense_condition,
+        nothing,
+        stats,
+    )
 end
 
 function SolverCore.solve!(
@@ -60,7 +68,7 @@ function SolverCore.solve!(
     verbose::Int = 1,
     kws...,
 ) where {T}
-    s.inner = MadSDPSolver(LRO.dual_model(s.model); kws...)
+    s.inner = MadSDPSolver(s.model; dense_condition = s.dense_condition, kws...)
     solve!(s.inner; verbose = verbose > 0)
     # Populate the stats fields LRO.Optimizer reads from.
     stats = s.stats

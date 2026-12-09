@@ -97,12 +97,16 @@ end
     @test isapprox(primal_obj(solver), -18.0; atol = 1e-4)
 end
 
-# Same problem, but pre-wrap in BufferedDualModel to exercise that path.
-@testset "BufferedDualModel input" begin
+# Same problem, but pre-wrap in ModelWorkspace to exercise that path.
+@testset "ModelWorkspace input" begin
     C = Matrix{Float64}([3.0 0.0; 0.0 2.0])
     A1 = Matrix{Float64}([1.0 0.0; 0.0 1.0])
     model = build_sdp(C, [A1], [1.0])
-    buffered = LRO.BufferedDualModel(model, 1e-12)
+    # Every nonzero constraint matrix uses dense Schur products.
+    buffered = LRO.ModelWorkspace(
+        LRO.primal_model(model);
+        dense_condition = LRO.MinNonzeros(0),
+    )
 
     solver = MadSDPSolver(buffered; tol = 1e-8, max_iter = 60)
     solve!(solver; verbose = false)

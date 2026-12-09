@@ -13,24 +13,21 @@ function update_residuals!(solver)
     model = solver.model
     inner = _inner(model)
     T = eltype(solver.Rp)
-    # Accumulate A(X) + C_lin x into Rp, then negate and add b.
-    fill!(solver.Rp, zero(T))
+    # `LRO.add_jtprod!` subtracts `A(X)` from `Rp = b`.
+    copyto!(solver.Rp, inner.b)
     for (i, b) in enumerate(solver.blocks)
-        LRO.add_jprod!(model, b.X, solver.Rp, LRO.MatrixIndex(i))
+        LRO.add_jtprod!(model, b.X, solver.Rp, LRO.MatrixIndex(i))
     end
     if solver.n_scalar > 0
         LinearAlgebra.mul!(solver.work_m, inner.C_lin, solver.x)
-        solver.Rp .+= solver.work_m
-    end
-    @inbounds for j in eachindex(solver.Rp)
-        solver.Rp[j] = LRO.cons_constant(model)[j] - solver.Rp[j]
+        solver.Rp .-= solver.work_m
     end
     # Matrix dual residual.
     for (i, b) in enumerate(solver.blocks)
-        AT_y = LRO.unsafe_jtprod(model, solver.y, LRO.MatrixIndex(i))
-        _copy_to_dense!(b.Rd, LRO.grad(model, LRO.MatrixIndex(i)))
+        J_y = LRO.unsafe_jprod(model, solver.y, LRO.MatrixIndex(i))
+        _copy_to_dense!(b.Rd, inner.C[i])
         b.Rd .-= b.S
-        _axpy_sparse_dense!(b.Rd, -one(T), AT_y)
+        _axpy_sparse_dense!(b.Rd, one(T), J_y)
         # A dual residual at the roundoff level is dropped so that the
         # directions do not need to apply `E` to it.
         threshold = 100 * eps(T) * max(one(T), solver.cnorm[i])
@@ -47,7 +44,7 @@ function update_residuals!(solver)
 end
 
 # `out = E(M)` where `M` may be the `FillArrays.Zeros` returned by
-# `LRO.unsafe_jtprod` if no constraint involves the block.
+# `LRO.unsafe_jprod` if no constraint involves the block.
 function _apply_E!(out, ws, b, M)
     if M isa LRO.FillArrays.Zeros
         fill!(out, zero(eltype(out)))
@@ -62,7 +59,8 @@ end
 # where the corrections are only included if `corrected`.
 function rhs!(h::Vector{T}, solver, μ::T, corrected::Bool) where {T}
     model = solver.model
-    copyto!(h, solver.Rp)
+    # `LRO.add_jtprod!` subtracts `A_i(buf)` so we accumulate `-h`.
+    @. h = -solver.Rp
     for (i, b) in enumerate(solver.blocks)
         @. b.buf = b.X - μ * b.Si
         if solver.rd_nonzero[i]
@@ -72,7 +70,7 @@ function rhs!(h::Vector{T}, solver, μ::T, corrected::Bool) where {T}
         if corrected
             b.buf .-= b.work.corr
         end
-        LRO.add_jprod!(model, b.buf, h, LRO.MatrixIndex(i))
+        LRO.add_jtprod!(model, b.buf, h, LRO.MatrixIndex(i))
     end
     if solver.n_scalar > 0
         @inbounds for k in 1:(solver.n_scalar)
@@ -87,10 +85,11 @@ function rhs!(h::Vector{T}, solver, μ::T, corrected::Bool) where {T}
             h,
             _inner(model).C_lin,
             solver.work_scalar,
-            true,
+            -one(T),
             true,
         )
     end
+    h .*= -one(T)
     return h
 end
 
@@ -100,12 +99,13 @@ end
 function directions!(solver, dely::Vector{T}, μ::T, corrected::Bool) where {T}
     model = solver.model
     for (i, b) in enumerate(solver.blocks)
-        AT_dy = LRO.unsafe_jtprod(model, dely, LRO.MatrixIndex(i))
+        # `LRO.unsafe_jprod` gives `-A*(Δy)`.
+        J_dy = LRO.unsafe_jprod(model, dely, LRO.MatrixIndex(i))
         copyto!(b.work.delS, b.Rd)
-        _axpy_sparse_dense!(b.work.delS, -one(T), AT_dy)
+        _axpy_sparse_dense!(b.work.delS, one(T), J_dy)
         _symmetrize!(b.work.delS)
-        _apply_E!(b.buf2, b.work.dir, b, AT_dy)
-        @. b.work.delX = μ * b.Si - b.X + b.buf2
+        _apply_E!(b.buf2, b.work.dir, b, J_dy)
+        @. b.work.delX = μ * b.Si - b.X - b.buf2
         if solver.rd_nonzero[i]
             _apply_E!(b.buf2, b.work.dir, b, b.Rd)
             b.work.delX .-= b.buf2

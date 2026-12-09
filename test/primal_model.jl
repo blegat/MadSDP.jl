@@ -5,6 +5,7 @@ import JuMP
 import MadSDP
 import LowRankOpt as LRO
 import NLPModels
+import SparseArrays
 import MathOptInterface as MOI
 
 @testset "Primal solver statistics and objective constants" begin
@@ -58,6 +59,42 @@ end
     ) < 1e-5
     @test LRO.dual_model(optimizer.model) isa LRO.DualModel
     @test MOI.get(optimizer, LRO.DualSolution()) isa LRO.AbstractConeVector
+end
+
+@testset "Dense condition from the optimizer" begin
+    model = JuMP.Model(MadSDP.Optimizer)
+    JuMP.set_silent(model)
+    condition = LRO.MinNonzeros(0)
+    JuMP.set_attribute(model, "dense_condition", condition)
+    JuMP.@variable(model, t)
+    JuMP.@constraint(model, [t 1; 1 t] in JuMP.PSDCone())
+    JuMP.@objective(model, Min, t)
+    JuMP.optimize!(model)
+    @test JuMP.objective_value(model) ≈ 1 atol = 1e-5
+    @test JuMP.unsafe_backend(model).solver.dense_condition === condition
+end
+
+@testset "Unsupported models" begin
+    one = SparseArrays.sparse(ones(1, 1))
+    data = ([one], reshape([one], 1, 1), [1.0], SparseArrays.spzeros(0))
+    model = LRO.Model(
+        data...,
+        SparseArrays.spzeros(1, 0),
+        [1];
+        d_eq = SparseArrays.sparsevec([1.0]),
+        C_eq = one,
+    )
+    @test_throws ArgumentError MadSDP.MadSDPSolver(model)
+    parent = LRO.Model(data..., SparseArrays.spzeros(1, 0), [1])
+    dual = LRO.DualModel(
+        parent,
+        [copy(one)],
+        parent.A,
+        parent.d_lin,
+        parent.C_lin,
+        [1],
+    )
+    @test_throws ArgumentError MadSDP.MadSDPSolver(dual)
 end
 
 end

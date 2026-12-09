@@ -5,7 +5,7 @@
 # `components.jl`; this file contains what all algorithms share.
 
 mutable struct MadSDPSolver{T,M,B<:SDPBlock{T},A<:AbstractAlgorithm,AS,I,SW}
-    model::M                            # LRO.BufferedDualModel
+    model::M                            # LRO.ModelWorkspace
     algorithm::A
     state::AS                           # see `algorithm_state`
     initial_point::I
@@ -48,27 +48,32 @@ mutable struct MadSDPSolver{T,M,B<:SDPBlock{T},A<:AbstractAlgorithm,AS,I,SW}
     start_time::Float64
 end
 
-# Inner (unbuffered) `LRO.DualModel` — the source of truth for `C_lin` / `d_lin`.
-_inner(m::LRO.BufferedDualModel) = m.model
-_inner(m::LRO.DualModel) = m
+# Original `LRO.Model` — the source of truth for `C`, `b`, `C_lin` and `d_lin`.
+_inner(m::LRO.ModelWorkspace) = m.model
 
 """
     MadSDPSolver(
-        model::LRO.AbstractDualModel;
+        model::LRO.Model;
         algorithm::AbstractAlgorithm = PrimalDual(direction, step, centering),
         direction::AbstractDirection = NT(),
         step::AbstractStepLength = EigenStep(),
         centering::AbstractCentering = Mehrotra(),
         initial_point::AbstractInitialPoint = default_initial_point(algorithm),
         schur::AbstractSchurSolver = DenseCholesky(),
+        dense_condition = LRO.default_dense_condition(),
         options...,
     )
 
 Interior-point solver for the problem encoded in `model`, assembled from
 the given components. The keyword arguments `direction`, `step` and
 `centering` configure the default [`PrimalDual`](@ref) algorithm and are
-ignored if `algorithm` is given. The remaining keyword arguments are the
-fields of [`MadSDPOptions`](@ref).
+ignored if `algorithm` is given. The `dense_condition` selects the constraint
+matrices whose Schur complement contribution uses dense products, see
+`LRO.ModelWorkspace`. The remaining keyword arguments are the fields of
+[`MadSDPOptions`](@ref).
+
+The model may also be given as its `LRO.DualModel` adapter or as an
+`LRO.ModelWorkspace`, whose buffers are then reused.
 
 For instance, the algorithm of `mc_psd` [HRVW96] for the max-cut
 relaxation is
@@ -85,21 +90,25 @@ and the dual method of [Nes25] is `MadSDPSolver(model; algorithm =
 DualCentering())`.
 """
 function MadSDPSolver(
-    model::LRO.AbstractDualModel{T};
+    model::Union{LRO.Model{T},LRO.ModelWorkspace{T}};
     direction::AbstractDirection = NT(),
     step::AbstractStepLength = EigenStep(),
     centering::AbstractCentering = Mehrotra(),
     algorithm::AbstractAlgorithm = PrimalDual(direction, step, centering),
     initial_point::AbstractInitialPoint = default_initial_point(algorithm),
     schur::AbstractSchurSolver = DenseCholesky(),
+    dense_condition = LRO.default_dense_condition(),
     options...,
 ) where {T}
     opt = MadSDPOptions{T}(; options...)
-    model = LRO.BufferedDualModel(
-        model,
-        opt.datasparsity;
+    model = LRO.ModelWorkspace(
+        model;
+        dense_condition,
         schur = needs_schur_buffer(schur),
     )
+    if !isempty(_inner(model).d_eq)
+        throw(ArgumentError("MadSDP does not support scalar equalities."))
+    end
     nblocks = LRO.num_matrices(model)
     n_scalar = LRO.num_scalars(model)
     if nblocks == 0 && n_scalar == 0
@@ -111,7 +120,7 @@ function MadSDPSolver(
     blocks = B[
         SDPBlock{T}(algorithm, LRO.side_dimension(model, LRO.MatrixIndex(i))) for i in 1:nblocks
     ]
-    m = model.meta.ncon
+    m = _inner(model).meta.nvar
     vec_m() = zeros(T, m)
     vec_s() = zeros(T, n_scalar)
     x, zinv = vec_s(), vec_s()
@@ -123,10 +132,7 @@ function MadSDPSolver(
         zinv,
         [schur_scaling(algorithm, b)[2] for b in blocks],
     )
-    cnorm = T[
-        LinearAlgebra.norm(LRO.grad(model, LRO.MatrixIndex(i)), Inf) for
-        i in 1:nblocks
-    ]
+    cnorm = T[LinearAlgebra.norm(_inner(model).C[i], Inf) for i in 1:nblocks]
     return MadSDPSolver(
         model,
         algorithm,
@@ -174,17 +180,16 @@ check_model(::AbstractAlgorithm, _) = nothing
 function primal_objective(solver::MadSDPSolver{T}) where {T}
     s = zero(T)
     for (i, b) in enumerate(solver.blocks)
-        s += LinearAlgebra.dot(LRO.grad(solver.model, LRO.MatrixIndex(i)), b.X)
+        s += LinearAlgebra.dot(_inner(solver.model).C[i], b.X)
     end
     if solver.n_scalar > 0
-        s +=
-            LinearAlgebra.dot(LRO.grad(solver.model, LRO.ScalarIndex), solver.x)
+        s += LinearAlgebra.dot(_inner(solver.model).d_lin, solver.x)
     end
     return s
 end
 
 function dual_objective(solver::MadSDPSolver{T}) where {T}
-    return LinearAlgebra.dot(LRO.cons_constant(solver.model), solver.y)
+    return LinearAlgebra.dot(_inner(solver.model).b, solver.y)
 end
 
 # Barrier parameter ν = Σ n_i + n_scalar.
@@ -199,11 +204,11 @@ function total_complementarity(solver::MadSDPSolver{T}) where {T}
     return s
 end
 
-# `out = C_i - A*_i(y)`
+# `out = C_i - A*_i(y)`, where `LRO.unsafe_jprod` gives `-A*_i(y)`.
 function _slack!(out::Matrix{T}, model, y::Vector{T}, i::Integer) where {T}
-    _copy_to_dense!(out, LRO.grad(model, LRO.MatrixIndex(i)))
-    AT_y = LRO.unsafe_jtprod(model, y, LRO.MatrixIndex(i))
-    _axpy_sparse_dense!(out, -one(T), AT_y)
+    _copy_to_dense!(out, _inner(model).C[i])
+    J_y = LRO.unsafe_jprod(model, y, LRO.MatrixIndex(i))
+    _axpy_sparse_dense!(out, one(T), J_y)
     return _symmetrize!(out)
 end
 
@@ -224,7 +229,7 @@ end
 function initial_point!(solver::MadSDPSolver{T}, p::ScaledIdentity) where {T}
     model = solver.model
     inner = _inner(model)
-    bscale = LinearAlgebra.norm(LRO.cons_constant(model), Inf)
+    bscale = LinearAlgebra.norm(inner.b, Inf)
     cscale = maximum(solver.cnorm; init = zero(T))
     if solver.n_scalar > 0
         cscale = max(cscale, LinearAlgebra.norm(inner.d_lin, Inf))
@@ -330,7 +335,7 @@ iterate!(solver::MadSDPSolver) = iterate!(solver, solver.algorithm)
 function _update_infeasibilities!(solver::MadSDPSolver{T}) where {T}
     solver.inf_pr =
         LinearAlgebra.norm(solver.Rp, Inf) /
-        max(T(1), LinearAlgebra.norm(LRO.cons_constant(solver.model), Inf))
+        max(T(1), LinearAlgebra.norm(_inner(solver.model).b, Inf))
     Rd_norm = zero(T)
     for b in solver.blocks
         Rd_norm = max(Rd_norm, LinearAlgebra.norm(b.Rd, Inf))
@@ -407,13 +412,22 @@ function solve!(solver::MadSDPSolver{T}; verbose::Bool = true) where {T}
 end
 
 """
-    madsdp(model::LRO.AbstractDualModel; kwargs...)
+    madsdp(model::LRO.Model; kwargs...)
 
 Solve the (possibly mixed LP + SDP) problem encoded as a LowRankOpt model
 with [`MadSDPSolver`](@ref). Returns the populated `MadSDPSolver`.
 """
 madsdp(model; kwargs...) = solve!(MadSDPSolver(model; kwargs...))
 
-function MadSDPSolver(model::LRO.Model; options...)
-    return MadSDPSolver(LRO.dual_model(model); options...)
+# The kernel reads the coefficients of the cone-variable adapter from its
+# original model so they must be shared.
+function MadSDPSolver(model::LRO.DualModel; options...)
+    parent = LRO.primal_model(model)
+    if model.C !== parent.C ||
+       model.A !== parent.A ||
+       model.d_lin !== parent.d_lin ||
+       model.C_lin !== parent.C_lin
+        throw(ArgumentError("MadSDP requires the `LRO.dual_model` adapter."))
+    end
+    return MadSDPSolver(parent; options...)
 end

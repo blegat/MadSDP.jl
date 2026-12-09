@@ -91,10 +91,12 @@ end
 function _compute_gradient!(solver::MadSDPSolver{T}) where {T}
     st = solver.state
     fill!(st.grad_zeta, zero(T))
+    # `LRO.add_jtprod!` subtracts `A(S⁻¹)` so we negate the sum afterwards.
     for (i, b) in enumerate(solver.blocks)
-        LRO.add_jprod!(solver.model, b.Si, st.grad_zeta, LRO.MatrixIndex(i))
+        LRO.add_jtprod!(solver.model, b.Si, st.grad_zeta, LRO.MatrixIndex(i))
     end
-    bvec = LRO.cons_constant(solver.model)
+    st.grad_zeta .*= -one(T)
+    bvec = _inner(solver.model).b
     @. st.g = st.grad_zeta - st.t * bvec
     return
 end
@@ -127,7 +129,7 @@ function initialize_algorithm!(
     _newton_direction!(solver) ||
         error("MadSDP: failed to factorize ∇²ζ at y₀.")
     # Now `d = B ∇ζ` since `t = 0`; `Δy = B b`.
-    bvec = LRO.cons_constant(solver.model)
+    bvec = _inner(solver.model).b
     copyto!(st.Δy, bvec)
     schur_solve!(solver.schur, st.Δy)
     bBb = max(LinearAlgebra.dot(bvec, st.Δy), eps(T))
@@ -243,14 +245,15 @@ function _predictor_step!(solver::MadSDPSolver{T}) where {T}
     # ŷ = y + d
     @. st.yhat = solver.y + st.d
     # Δy = t · B · b, with the Schur complement factorized at `y_k`.
-    copyto!(st.Δy, LRO.cons_constant(model))
+    copyto!(st.Δy, _inner(model).b)
     schur_solve!(solver.schur, st.Δy)
     st.Δy .*= st.t
     for (i, b) in enumerate(solver.blocks)
         _slack!(b.work.Shat, model, st.yhat, i)
         fill!(b.work.D, zero(T))
-        AT = LRO.unsafe_jtprod(model, st.Δy, LRO.MatrixIndex(i))
-        _axpy_sparse_dense!(b.work.D, one(T), AT)
+        # `LRO.unsafe_jprod` gives `-A*(Δy)`.
+        J_dy = LRO.unsafe_jprod(model, st.Δy, LRO.MatrixIndex(i))
+        _axpy_sparse_dense!(b.work.D, -one(T), J_dy)
         _symmetrize!(b.work.D)
         _proximity_eigvals!(b) || return false
     end
