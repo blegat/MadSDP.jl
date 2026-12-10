@@ -105,7 +105,9 @@ struct HKMWorkspace{T}
     tmp::Matrix{T}
 end
 
-direction_workspace(::HKM, ::Type{T}, n) where {T} = HKMWorkspace(zeros(T, n, n))
+function direction_workspace(::HKM, ::Type{T}, n) where {T}
+    return HKMWorkspace(zeros(T, n, n))
+end
 
 prepare_direction!(::HKMWorkspace, ::SDPBlock) = true
 

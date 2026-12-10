@@ -22,7 +22,7 @@ function build_sdp(
     m = length(As)
     @assert m == length(b)
     Amat = Matrix{SparseMatrixCSC{T,Int64}}(undef, 1, m)
-    for j = 1:m
+    for j in 1:m
         Amat[1, j] = sparse(As[j])
     end
     d_lin = SparseVector{T,Int64}(0, Int64[], T[])
@@ -45,12 +45,15 @@ function build_mixed(
     @assert m == length(b) == size(C_lin_mat, 1)
     @assert size(C_lin_mat, 2) == length(d_lin_vec)
     Amat = Matrix{SparseMatrixCSC{T,Int64}}(undef, 1, m)
-    for j = 1:m
+    for j in 1:m
         Amat[1, j] = sparse(As[j])
     end
     nz = findall(!iszero, d_lin_vec)
-    d_lin =
-        SparseVector{T,Int64}(length(d_lin_vec), Int64.(nz), T[d_lin_vec[i] for i in nz])
+    d_lin = SparseVector{T,Int64}(
+        length(d_lin_vec),
+        Int64.(nz),
+        T[d_lin_vec[i] for i in nz],
+    )
     C_lin = SparseMatrixCSC{T,Int64}(sparse(C_lin_mat))
     return LRO.Model([sparse(C)], Amat, b, d_lin, C_lin, [n])
 end
@@ -81,7 +84,9 @@ end
     C = -L / 4
     n = 4
     As = [
-        Matrix{Float64}([k1 == k && k2 == k ? 1.0 : 0.0 for k1 = 1:n, k2 = 1:n]) for k = 1:n
+        Matrix{Float64}([
+            k1 == k && k2 == k ? 1.0 : 0.0 for k1 in 1:n, k2 in 1:n
+        ]) for k in 1:n
     ]
     b = ones(n)
     model = build_sdp(C, As, b)
@@ -142,7 +147,9 @@ end
     C = -L / 4
     n = 4
     As = [
-        Matrix{Float64}([k1 == k && k2 == k ? 1.0 : 0.0 for k1 = 1:n, k2 = 1:n]) for k = 1:n
+        Matrix{Float64}([
+            k1 == k && k2 == k ? 1.0 : 0.0 for k1 in 1:n, k2 in 1:n
+        ]) for k in 1:n
     ]
     b = ones(n)
     model = build_sdp(C, As, b)
@@ -162,7 +169,8 @@ end
         6 1 1 0
     ]
     L = Matrix(Diagonal(vec(sum(W, dims = 2))) - W)
-    As = [Matrix{Float64}([k1 == k == k2 for k1 = 1:4, k2 = 1:4]) for k = 1:4]
+    As =
+        [Matrix{Float64}([k1 == k == k2 for k1 in 1:4, k2 in 1:4]) for k in 1:4]
     maxcut = build_sdp(-L / 4, As, ones(4))
     mixed = build_mixed(
         reshape([1.0], 1, 1),
@@ -176,15 +184,18 @@ end
         centering in (Mehrotra(), AdaptiveMu())
 
         for (model, expected) in ((maxcut, -18.0), (mixed, 1.0))
-            solver = MadSDPSolver(model; direction, step, centering, max_iter = 100)
+            solver =
+                MadSDPSolver(model; direction, step, centering, max_iter = 100)
             solve!(solver; verbose = false)
             @test solver.status == MadNLP.SOLVE_SUCCEEDED
             @test isapprox(primal_obj(solver), expected; atol = 1e-4)
         end
     end
     # Dual feasible start of `mc_psd` for `min ⟨-L / 4, X⟩, diag(X) = 1`.
-    initial_point =
-        InitialPoint([Matrix(1.0I, 4, 4)], -(1 .+ vec(sum(abs, L / 4, dims = 1))))
+    initial_point = InitialPoint(
+        [Matrix(1.0I, 4, 4)],
+        -(1 .+ vec(sum(abs, L / 4, dims = 1))),
+    )
     @testset "$schur" for schur in (DenseCholesky(), MadNLPSchur())
         solver = MadSDPSolver(
             maxcut;
@@ -204,7 +215,11 @@ end
         solver = MadSDPSolver(
             mixed;
             direction = HKM(),
-            initial_point = InitialPoint([ones(1, 1)], [-1.0, -1.0]; x = [0.5, 0.5]),
+            initial_point = InitialPoint(
+                [ones(1, 1)],
+                [-1.0, -1.0];
+                x = [0.5, 0.5],
+            ),
         )
         solve!(solver; verbose = false)
         @test solver.status == MadNLP.SOLVE_SUCCEEDED
@@ -219,7 +234,8 @@ end
         end
     end
     @testset "no allocation per iteration" begin
-        @testset "$direction $step $centering $schur" for direction in (NT(), HKM()),
+        @testset "$direction $step $centering $schur" for direction in
+                                                          (NT(), HKM()),
             step in (EigenStep(), CholeskyBacktrack()),
             centering in (Mehrotra(), AdaptiveMu()),
             schur in (DenseCholesky(), MadNLPSchur())
@@ -233,11 +249,12 @@ end
                 @test iteration_allocations(solver) == 0
             end
         end
-        @testset "$schur DualCentering" for schur in (DenseCholesky(), MadNLPSchur())
+        @testset "$schur DualCentering" for schur in
+                                            (DenseCholesky(), MadNLPSchur())
             solver = MadSDPSolver(maxcut; algorithm = DualCentering(), schur)
             MadSDP.initialize!(solver)
             # Both the damped Newton steps and the predictor steps.
-            for _ = 1:6
+            for _ in 1:6
                 iteration_allocations(solver)
                 @test solver.status == MadNLP.REGULAR
                 @test iteration_allocations(solver) == 0

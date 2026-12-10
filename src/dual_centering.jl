@@ -67,7 +67,9 @@ schur_scaling(::DualCentering, b::SDPBlock) = (b.Si, b.Si)
 
 function check_model(::DualCentering, model)
     if LRO.num_scalars(model) > 0
-        error("MadSDP: `DualCentering` does not support scalar (LP) blocks yet.")
+        error(
+            "MadSDP: `DualCentering` does not support scalar (LP) blocks yet.",
+        )
     end
     if iszero(LRO.num_matrices(model))
         error("MadSDP: `DualCentering` needs at least one PSD block.")
@@ -109,7 +111,10 @@ function _newton_direction!(solver::MadSDPSolver{T}) where {T}
     return true
 end
 
-function initialize_algorithm!(solver::MadSDPSolver{T}, a::DualCentering) where {T}
+function initialize_algorithm!(
+    solver::MadSDPSolver{T},
+    a::DualCentering,
+) where {T}
     st = solver.state
     st.ν = total_dim(solver.blocks)
     st.A = isnothing(a.A) ? T(a.δ + _omega_star(2 * a.β / (1 - a.β)^2)) : T(a.A)
@@ -119,7 +124,8 @@ function initialize_algorithm!(solver::MadSDPSolver{T}, a::DualCentering) where 
     # Pick t₀ as the least-squares best fit minimising ‖∇ζ(y₀) - t·b‖²_{y₀}.
     # For F_y unbounded this is essential — pure ζ-centering would diverge.
     st.t = zero(T)
-    _newton_direction!(solver) || error("MadSDP: failed to factorize ∇²ζ at y₀.")
+    _newton_direction!(solver) ||
+        error("MadSDP: failed to factorize ∇²ζ at y₀.")
     # Now `d = B ∇ζ` since `t = 0`; `Δy = B b`.
     bvec = LRO.cons_constant(solver.model)
     copyto!(st.Δy, bvec)
@@ -128,15 +134,17 @@ function initialize_algorithm!(solver::MadSDPSolver{T}, a::DualCentering) where 
     bBg = LinearAlgebra.dot(bvec, st.d)
     st.t = max(bBg / bBb, T(a.β) / sqrt(bBb))
     # Damped Newton on ψ_{t₀} until λ ≤ β/2.
-    for _ = 1:(a.centering_max_iter)
-        _newton_direction!(solver) ||
-            error("MadSDP: failed to factorize ∇²ζ during the initial centering.")
+    for _ in 1:(a.centering_max_iter)
+        _newton_direction!(solver) || error(
+            "MadSDP: failed to factorize ∇²ζ during the initial centering.",
+        )
         st.λ ≤ a.β / 2 && break
         @. solver.y -= st.d / (1 + st.λ)
         solver.iter += 1
         st.n_newton += 1
-        _refresh_slacks!(solver) ||
-            error("MadSDP: damped Newton left the interior during the initial centering.")
+        _refresh_slacks!(solver) || error(
+            "MadSDP: damped Newton left the interior during the initial centering.",
+        )
     end
     solver.mu = one(T) / st.t
     return
@@ -188,7 +196,7 @@ function _solve_alpha(blocks, A::T) where {T}
         return hi
     end
     lo = zero(T)
-    for _ = 1:80
+    for _ in 1:80
         mid = (lo + hi) / 2
         if _xi_value(blocks, mid) < A
             lo = mid
@@ -297,7 +305,8 @@ function update_termination!(solver::MadSDPSolver{T}, ::DualCentering) where {T}
     solver.obj_val = pobj
     update_residuals!(solver)
     _update_infeasibilities!(solver)
-    solver.inf_compl = st.ν / max(st.t, eps(T)) / max(one(T), abs(pobj) + abs(dobj))
+    solver.inf_compl =
+        st.ν / max(st.t, eps(T)) / max(one(T), abs(pobj) + abs(dobj))
     _update_status!(solver, solver.inf_compl <= solver.opt.tol)
     return
 end

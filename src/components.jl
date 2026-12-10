@@ -32,8 +32,13 @@ struct PrimalDual{D,S,C} <: AbstractAlgorithm
     step::S
     centering::C
 end
-PrimalDual(; direction = NT(), step = EigenStep(), centering = Mehrotra()) =
-    PrimalDual(direction, step, centering)
+function PrimalDual(;
+    direction = NT(),
+    step = EigenStep(),
+    centering = Mehrotra(),
+)
+    return PrimalDual(direction, step, centering)
+end
 
 """
     DualCentering(; β = 0.2, δ = 1.0, A = 2.0, centering_max_iter = 50)
@@ -210,7 +215,11 @@ struct ScaledIdentity{T} <: AbstractInitialPoint
     ScaledIdentity() = new{Nothing}(nothing)
     function ScaledIdentity(scale::T) where {T<:Real}
         if !isfinite(scale) || scale <= 0
-            throw(ArgumentError("The identity scale must be finite and positive."))
+            throw(
+                ArgumentError(
+                    "The identity scale must be finite and positive.",
+                ),
+            )
         end
         return new{T}(scale)
     end

@@ -28,7 +28,7 @@ end
 # min ⟨-L, X⟩ s.t. Xⱼⱼ = 1, X ⪰ 0
 function lro_model(L)
     n = size(L, 1)
-    A = [sparse([j], [j], [1.0], n, n) for _ = 1:1, j = 1:n]
+    A = [sparse([j], [j], [1.0], n, n) for _ in 1:1, j in 1:n]
     return LRO.Model(
         [sparse(-L)],
         A,

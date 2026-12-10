@@ -12,7 +12,10 @@ mutable struct SchurSystem{T,LS<:MadNLP.AbstractLinearSolver{T}}
     reg::T                  # current regularisation level on the diagonal
 end
 
-function SchurSystem{T}(m::Integer; linear_solver::Type = MadNLP.LapackCPUSolver) where {T}
+function SchurSystem{T}(
+    m::Integer;
+    linear_solver::Type = MadNLP.LapackCPUSolver,
+) where {T}
     H = zeros(T, m, m)
     rhs = zeros(T, m)
     opt = MadNLP.default_options(linear_solver)

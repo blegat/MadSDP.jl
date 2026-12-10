@@ -16,7 +16,7 @@ function build_sdp_dual(
     m = length(As)
     @assert m == length(b)
     Amat = Matrix{SparseMatrixCSC{T,Int64}}(undef, 1, m)
-    for j = 1:m
+    for j in 1:m
         Amat[1, j] = sparse(As[j])
     end
     d_lin = SparseVector{T,Int64}(0, Int64[], T[])
@@ -54,7 +54,8 @@ end
 function maxcut_model(W)
     L = Matrix(Diagonal(vec(sum(W, dims = 2))) - W)
     n = size(W, 1)
-    As = [Matrix{Float64}([k1 == k == k2 for k1 = 1:n, k2 = 1:n]) for k = 1:n]
+    As =
+        [Matrix{Float64}([k1 == k == k2 for k1 in 1:n, k2 in 1:n]) for k in 1:n]
     return build_sdp_dual(-L / 4, As, ones(n)), L
 end
 
@@ -126,7 +127,14 @@ end
     A1 = reshape([1.0], 1, 1)
     d_lin = SparseVector{Float64,Int64}(1, Int64[1], Float64[2.0])
     C_lin = SparseMatrixCSC{Float64,Int64}(sparse(Float64[1 0;][:, 1:1]))
-    model = LRO.Model([sparse(Cmat)], reshape([sparse(A1)], 1, 1), [1.0], d_lin, C_lin, [1])
+    model = LRO.Model(
+        [sparse(Cmat)],
+        reshape([sparse(A1)], 1, 1),
+        [1.0],
+        d_lin,
+        C_lin,
+        [1],
+    )
     @test_throws ErrorException MadSDPSolver(model; algorithm = DualCentering())
 end
 

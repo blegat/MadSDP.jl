@@ -39,7 +39,7 @@ function update_residuals!(solver)
     # Scalar dual residual.
     if solver.n_scalar > 0
         LinearAlgebra.mul!(solver.Rd_lin, inner.C_lin', solver.y)
-        @inbounds for k = 1:(solver.n_scalar)
+        @inbounds for k in 1:(solver.n_scalar)
             solver.Rd_lin[k] = inner.d_lin[k] - solver.z[k] - solver.Rd_lin[k]
         end
     end
@@ -75,7 +75,7 @@ function rhs!(h::Vector{T}, solver, μ::T, corrected::Bool) where {T}
         LRO.add_jprod!(model, b.buf, h, LRO.MatrixIndex(i))
     end
     if solver.n_scalar > 0
-        @inbounds for k = 1:(solver.n_scalar)
+        @inbounds for k in 1:(solver.n_scalar)
             x, zinv = solver.x[k], solver.zinv[k]
             v = x - μ * zinv + x * zinv * solver.Rd_lin[k]
             if corrected
@@ -83,7 +83,13 @@ function rhs!(h::Vector{T}, solver, μ::T, corrected::Bool) where {T}
             end
             solver.work_scalar[k] = v
         end
-        LinearAlgebra.mul!(h, _inner(model).C_lin, solver.work_scalar, true, true)
+        LinearAlgebra.mul!(
+            h,
+            _inner(model).C_lin,
+            solver.work_scalar,
+            true,
+            true,
+        )
     end
     return h
 end
@@ -111,7 +117,7 @@ function directions!(solver, dely::Vector{T}, μ::T, corrected::Bool) where {T}
     end
     if solver.n_scalar > 0
         LinearAlgebra.mul!(solver.delz, _inner(model).C_lin', dely)
-        @inbounds for k = 1:(solver.n_scalar)
+        @inbounds for k in 1:(solver.n_scalar)
             solver.delz[k] = solver.Rd_lin[k] - solver.delz[k]
             x, zinv = solver.x[k], solver.zinv[k]
             solver.delx[k] = μ * zinv - x - x * zinv * solver.delz[k]
@@ -129,7 +135,7 @@ function correction!(solver)
     for b in solver.blocks
         correction!(b.work.corr, b.work.dir, b)
     end
-    @inbounds for k = 1:(solver.n_scalar)
+    @inbounds for k in 1:(solver.n_scalar)
         solver.corr_lin[k] = -solver.delx[k] * solver.delz[k] * solver.zinv[k]
     end
     return
@@ -154,7 +160,11 @@ struct _CongruenceInverse{T}
     tmp::Vector{T}
 end
 
-function LinearAlgebra.mul!(w::AbstractVector, A::_CongruenceInverse, v::AbstractVector)
+function LinearAlgebra.mul!(
+    w::AbstractVector,
+    A::_CongruenceInverse,
+    v::AbstractVector,
+)
     L = LinearAlgebra.LowerTriangular(A.L)
     copyto!(A.tmp, v)
     LinearAlgebra.ldiv!(L', A.tmp)
@@ -222,8 +232,22 @@ function _backtrack(s::CholeskyBacktrack, blocks, X, ΔX, x, dx)
 end
 
 function step_lengths(s::CholeskyBacktrack, solver)
-    α = _backtrack(s, solver.blocks, b -> b.X, b -> b.work.delX, solver.x, solver.delx)
-    β = _backtrack(s, solver.blocks, b -> b.S, b -> b.work.delS, solver.z, solver.delz)
+    α = _backtrack(
+        s,
+        solver.blocks,
+        b -> b.X,
+        b -> b.work.delX,
+        solver.x,
+        solver.delx,
+    )
+    β = _backtrack(
+        s,
+        solver.blocks,
+        b -> b.S,
+        b -> b.work.delS,
+        solver.z,
+        solver.delz,
+    )
     return α, β
 end
 
@@ -236,8 +260,10 @@ function affine_complementarity(solver, α::T, β::T) where {T}
         s += α * LinearAlgebra.dot(b.work.delX, b.S)
         s += α * β * LinearAlgebra.dot(b.work.delX, b.work.delS)
     end
-    @inbounds for k = 1:(solver.n_scalar)
-        s += (solver.x[k] + α * solver.delx[k]) * (solver.z[k] + β * solver.delz[k])
+    @inbounds for k in 1:(solver.n_scalar)
+        s +=
+            (solver.x[k] + α * solver.delx[k]) *
+            (solver.z[k] + β * solver.delz[k])
     end
     return s / max(_barrier_dim(solver), 1)
 end

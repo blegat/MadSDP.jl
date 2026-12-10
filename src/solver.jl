@@ -107,17 +107,21 @@ function MadSDPSolver(
     check_schur(schur, algorithm)
     B = typeof(SDPBlock{T}(algorithm, 1))
     blocks = B[
-        SDPBlock{T}(algorithm, LRO.side_dimension(model, LRO.MatrixIndex(i))) for
-        i = 1:nblocks
+        SDPBlock{T}(algorithm, LRO.side_dimension(model, LRO.MatrixIndex(i))) for i in 1:nblocks
     ]
     m = model.meta.ncon
     vec_m() = zeros(T, m)
     vec_s() = zeros(T, n_scalar)
     x, zinv = vec_s(), vec_s()
     L = LRO.ShapedSolution(x, [schur_scaling(algorithm, b)[1] for b in blocks])
-    R = LRO.ShapedSolution(zinv, [schur_scaling(algorithm, b)[2] for b in blocks])
-    cnorm =
-        T[LinearAlgebra.norm(LRO.grad(model, LRO.MatrixIndex(i)), Inf) for i = 1:nblocks]
+    R = LRO.ShapedSolution(
+        zinv,
+        [schur_scaling(algorithm, b)[2] for b in blocks],
+    )
+    cnorm = T[
+        LinearAlgebra.norm(LRO.grad(model, LRO.MatrixIndex(i)), Inf) for
+        i in 1:nblocks
+    ]
     return MadSDPSolver(
         model,
         algorithm,
@@ -168,7 +172,8 @@ function primal_objective(solver::MadSDPSolver{T}) where {T}
         s += LinearAlgebra.dot(LRO.grad(solver.model, LRO.MatrixIndex(i)), b.X)
     end
     if solver.n_scalar > 0
-        s += LinearAlgebra.dot(LRO.grad(solver.model, LRO.ScalarIndex), solver.x)
+        s +=
+            LinearAlgebra.dot(LRO.grad(solver.model, LRO.ScalarIndex), solver.x)
     end
     return s
 end
@@ -222,7 +227,8 @@ function initial_point!(solver::MadSDPSolver{T}, p::ScaledIdentity) where {T}
     β = if isnothing(p.scale)
         max(
             T(10),
-            sqrt(max(bscale, one(T)) * max(cscale, one(T))) * sqrt(T(_barrier_dim(solver))),
+            sqrt(max(bscale, one(T)) * max(cscale, one(T))) *
+            sqrt(T(_barrier_dim(solver))),
         )
     else
         T(p.scale)
@@ -277,7 +283,7 @@ function initial_point!(solver::MadSDPSolver{T}, p::DualShift) where {T}
         end
         ρ = iszero(ρ) ? T(p.initial_shift) : 2ρ
     end
-    error(
+    return error(
         "MadSDP: could not find a dual interior point `y = -ρ 1` with ρ ≤ $(p.max_shift); " *
         "use `InitialPoint` to give one.",
     )
@@ -300,7 +306,7 @@ function factorize_schur!(workspace, solver::MadSDPSolver{T}) where {T}
     opt = solver.opt
     H = workspace.H
     reg = opt.regularize_schur
-    for _ = 1:(opt.max_schur_reg)
+    for _ in 1:(opt.max_schur_reg)
         LRO.schur_complement!(solver.model, solver.L, solver.R, H)
         if reg > zero(T)
             @inbounds for i in axes(H, 1)

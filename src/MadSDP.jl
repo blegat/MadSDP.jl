@@ -10,7 +10,8 @@ import LowRankOpt as LRO
 export MadSDPSolver, MadSDPOptions, madsdp, solve!
 export PrimalDual, DualCentering
 export NT, HKM, EigenStep, CholeskyBacktrack, Mehrotra, AdaptiveMu
-export ScaledIdentity, InitialPoint, DualShift, DenseCholesky, MadNLPSchur, QRSchur
+export ScaledIdentity,
+    InitialPoint, DualShift, DenseCholesky, MadNLPSchur, QRSchur
 
 include("options.jl")
 include("kkt.jl")

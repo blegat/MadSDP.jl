@@ -14,7 +14,8 @@ end
 
 function initialize_centering!(solver, c::AdaptiveMu)
     solver.mu =
-        c.initial_ratio * total_complementarity(solver) / max(_barrier_dim(solver), 1)
+        c.initial_ratio * total_complementarity(solver) /
+        max(_barrier_dim(solver), 1)
     return
 end
 
@@ -37,7 +38,11 @@ function _prepare!(solver::MadSDPSolver{T}, a::PrimalDual) where {T}
 end
 
 # Solves the Schur system targeting `μ S⁻¹` and computes the directions.
-function _solve_directions!(solver::MadSDPSolver{T}, μ::T, corrected::Bool) where {T}
+function _solve_directions!(
+    solver::MadSDPSolver{T},
+    μ::T,
+    corrected::Bool,
+) where {T}
     return solve_directions!(solver.schur, solver, μ, corrected)
 end
 
@@ -101,7 +106,11 @@ function iterate!(solver::MadSDPSolver{T}, a::PrimalDual, c::Mehrotra) where {T}
 end
 
 # One iteration of `mc_psd` [HRVW96].
-function iterate!(solver::MadSDPSolver{T}, a::PrimalDual, c::AdaptiveMu) where {T}
+function iterate!(
+    solver::MadSDPSolver{T},
+    a::PrimalDual,
+    c::AdaptiveMu,
+) where {T}
     _start_iteration!(solver, a) || return
     _solve_directions!(solver, solver.mu, false)
     α, β = step_lengths(a.step, solver)
@@ -126,7 +135,8 @@ function update_termination!(solver::MadSDPSolver{T}, ::PrimalDual) where {T}
     solver.obj_val = pobj
     _update_infeasibilities!(solver)
     solver.inf_compl = abs(pobj - dobj) / max(T(1), abs(pobj) + abs(dobj))
-    converged = max(solver.inf_pr, solver.inf_du, solver.inf_compl) <= solver.opt.tol
+    converged =
+        max(solver.inf_pr, solver.inf_du, solver.inf_compl) <= solver.opt.tol
     _update_status!(solver, converged)
     if solver.status == MadNLP.REGULAR && solver.mu < solver.opt.mu_min
         solver.status = MadNLP.SEARCH_DIRECTION_BECOMES_TOO_SMALL

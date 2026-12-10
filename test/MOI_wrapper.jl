@@ -10,7 +10,11 @@ function test_components()
     model = MOI.instantiate(MadSDP.Optimizer; with_bridge_type = Float64)
     MOI.set(model, MOI.Silent(), true)
     MOI.set(model, MOI.RawOptimizerAttribute("direction"), MadSDP.HKM())
-    MOI.set(model, MOI.RawOptimizerAttribute("step"), MadSDP.CholeskyBacktrack())
+    MOI.set(
+        model,
+        MOI.RawOptimizerAttribute("step"),
+        MadSDP.CholeskyBacktrack(),
+    )
     config = MOI.Test.Config(
         atol = 1e-3,
         rtol = 1e-3,

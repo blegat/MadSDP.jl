@@ -7,7 +7,7 @@ import MadSDP
 
 function example(; scalars = 0, T = Float64)
     C = sparse(T[3 0.1 0; 0.1 2 0.2; 0 0.2 1])
-    A = [sparse(T[i == j == k for i = 1:3, j = 1:3]) for _ = 1:1, k = 1:3]
+    A = [sparse(T[i == j == k for i in 1:3, j in 1:3]) for _ in 1:1, k in 1:3]
     d = sparse(ones(T, scalars))
     L = sparse(reshape(T.(1:3scalars), 3, scalars))
     return LRO.Model([C], A, ones(T, 3), d, L, [3])
@@ -17,8 +17,11 @@ end
     for scalars in (0, 2), diagonal in (true, false)
         model = example(; scalars)
         solvers = [
-            MadSDP.MadSDPSolver(model; schur, initial_point = MadSDP.ScaledIdentity())
-            for schur in (MadSDP.DenseCholesky(), MadSDP.QRSchur())
+            MadSDP.MadSDPSolver(
+                model;
+                schur,
+                initial_point = MadSDP.ScaledIdentity(),
+            ) for schur in (MadSDP.DenseCholesky(), MadSDP.QRSchur())
         ]
         for s in solvers
             MadSDP.initialize!(s)
@@ -41,9 +44,15 @@ end
                 MadSDP._solve_directions!(s, μ, corrected)
                 b = only(s.blocks)
                 lhs =
-                    [dot(LRO.jac(model, j, LRO.MatrixIndex(1)), b.work.delX) for j = 1:3] + model.C_lin * s.delx
+                    [
+                        dot(LRO.jac(model, j, LRO.MatrixIndex(1)), b.work.delX)
+                        for j in 1:3
+                    ] + model.C_lin * s.delx
                 @test lhs ≈ s.Rp atol = 1e-10
-                dual = sum(LRO.jac(model, j, LRO.MatrixIndex(1)) * s.dely[j] for j = 1:3)
+                dual = sum(
+                    LRO.jac(model, j, LRO.MatrixIndex(1)) * s.dely[j] for
+                    j in 1:3
+                )
                 @test b.work.delS + dual ≈ b.Rd atol = 1e-10
                 W = b.work.dir.W
                 center = μ * inv(b.S) - b.X
