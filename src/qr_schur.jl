@@ -10,7 +10,9 @@ mutable struct QRSchurWorkspace{T}
 end
 
 function check_schur(::QRSchur, ::AbstractAlgorithm)
-    throw(ArgumentError("QRSchur requires PrimalDual with the NT direction."))
+    return throw(
+        ArgumentError("QRSchur requires PrimalDual with the NT direction."),
+    )
 end
 check_schur(::QRSchur, ::PrimalDual{<:NT}) = nothing
 
@@ -18,15 +20,23 @@ function schur_workspace(::QRSchur, ::Type{T}, m) where {T}
     if T != Float64
         throw(ArgumentError("QRSchur requires Float64 data."))
     end
-    return QRSchurWorkspace{T}(Vector{Tuple{Int,Matrix{T}}}[], nothing, ones(T, m), T[])
+    return QRSchurWorkspace{T}(
+        Vector{Tuple{Int,Matrix{T}}}[],
+        nothing,
+        ones(T, m),
+        T[],
+    )
 end
 
-function factorize_schur!(ws::QRSchurWorkspace{T}, solver::MadSDPSolver) where {T}
+function factorize_schur!(
+    ws::QRSchurWorkspace{T},
+    solver::MadSDPSolver,
+) where {T}
     if isempty(ws.entries)
         model = _inner(solver.model)
         for idx in LRO.matrix_indices(model)
             entries = Tuple{Int,Matrix{T}}[]
-            for j = 1:solver.m
+            for j in 1:solver.m
                 A = LRO.jac(model, j, idx)
                 if !iszero(A)
                     push!(entries, (j, Matrix(A)))
@@ -43,7 +53,7 @@ function factorize_schur!(ws::QRSchurWorkspace{T}, solver::MadSDPSolver) where {
             LinearAlgebra.mul!(b.buf, A, G)
             LinearAlgebra.mul!(b.buf2, G', b.buf)
             k = 0
-            for col = 1:b.n, row = 1:col
+            for col in 1:b.n, row in 1:col
                 k += 1
                 v = b.buf2[row, col]
                 if row != col
@@ -101,20 +111,21 @@ function solve_directions!(
         LinearAlgebra.mul!(b.buf, b.Rd, dir.G)
         LinearAlgebra.mul!(b.buf2, dir.G', b.buf)
         b.buf2 .*= -one(T)
-        for i = 1:b.n
+        for i in 1:b.n
             b.buf2[i, i] += μ / dir.D[i] - dir.D[i]
         end
         if corrected
             b.buf2 .+= dir.RNT
         end
         k = offset
-        for col = 1:b.n, row = 1:col
+        for col in 1:b.n, row in 1:col
             k += 1
-            base[k] = row == col ? b.buf2[row, col] : sqrt(T(2)) * b.buf2[row, col]
+            base[k] =
+                row == col ? b.buf2[row, col] : sqrt(T(2)) * b.buf2[row, col]
         end
         offset += b.n * (b.n + 1) ÷ 2
     end
-    for k = 1:solver.n_scalar
+    for k in 1:solver.n_scalar
         weight = sqrt(solver.x[k] / solver.z[k])
         product = sqrt(solver.x[k] * solver.z[k])
         base[offset+k] = μ / product - product - weight * solver.Rd_lin[k]
@@ -137,7 +148,7 @@ function solve_directions!(
     for (i, b) in enumerate(solver.blocks)
         G = b.work.dir.G
         k = offset
-        for col = 1:b.n, row = 1:col
+        for col in 1:b.n, row in 1:col
             k += 1
             v = row == col ? direction[k] : direction[k] / sqrt(T(2))
             b.buf2[row, col] = b.buf2[col, row] = v
@@ -153,7 +164,7 @@ function solve_directions!(
     end
     LinearAlgebra.mul!(solver.delz, _inner(solver.model).C_lin', solver.dely)
     solver.delz .= solver.Rd_lin .- solver.delz
-    for k = 1:solver.n_scalar
+    for k in 1:solver.n_scalar
         solver.delx[k] = sqrt(solver.x[k] / solver.z[k]) * direction[offset+k]
     end
     return

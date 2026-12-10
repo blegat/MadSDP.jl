@@ -8,7 +8,14 @@ import MadSDP
 
 function scalar_solver()
     one = sparse(ones(1, 1))
-    model = LRO.Model([one], reshape([one], 1, 1), [1.0], spzeros(0), spzeros(1, 0), [1])
+    model = LRO.Model(
+        [one],
+        reshape([one], 1, 1),
+        [1.0],
+        spzeros(0),
+        spzeros(1, 0),
+        [1],
+    )
     return MadSDP.MadSDPSolver(model)
 end
 
@@ -23,7 +30,8 @@ end
         MadSDP.update_residuals!(solver)
         MadSDP.update_termination!(solver)
         @test solver.status == MadNLP.SEARCH_DIRECTION_BECOMES_TOO_SMALL
-        @test max(solver.inf_pr, solver.inf_du, solver.inf_compl) > solver.opt.tol
+        @test max(solver.inf_pr, solver.inf_du, solver.inf_compl) >
+              solver.opt.tol
     end
     solver = scalar_solver()
     MadSDP.initialize!(solver)
@@ -35,8 +43,9 @@ end
     MadSDP.update_termination!(solver)
     @test solver.status == MadNLP.SOLVE_SUCCEEDED
     @test max(solver.inf_pr, solver.inf_du, solver.inf_compl) == 0
-    @test MadSDP._solvercore_status(MadNLP.SEARCH_DIRECTION_BECOMES_TOO_SMALL) ==
-          :small_step
+    @test MadSDP._solvercore_status(
+        MadNLP.SEARCH_DIRECTION_BECOMES_TOO_SMALL,
+    ) == :small_step
 end
 
 end

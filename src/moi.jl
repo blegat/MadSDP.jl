@@ -62,7 +62,11 @@ function SolverCore.solve!(
     stats = s.stats
     SolverCore.set_status!(stats, _solvercore_status(s.inner.status))
     SolverCore.set_objective!(stats, primal_objective(s.inner))
-    SolverCore.set_solver_specific!(stats, :dual_objective, dual_objective(s.inner))
+    SolverCore.set_solver_specific!(
+        stats,
+        :dual_objective,
+        dual_objective(s.inner),
+    )
     # `multipliers` holds the LRO `y` (== MOI variable primals after dualisation).
     SolverCore.set_constraint_multipliers!(stats, copy(s.inner.y))
     SolverCore.set_residuals!(stats, s.inner.inf_pr, s.inner.inf_du)
@@ -74,7 +78,10 @@ end
 # Primal `(x, X)` exposed as an LRO `ShapedSolution` so the MOI wrapper can
 # index it with `sol[ScalarIndex]` / `sol[MatrixIndex(i)]`.
 function MOI.get(s::Solver, ::LRO.Solution)
-    return LRO.ShapedSolution(copy(s.inner.x), [copy(b.X) for b in s.inner.blocks])
+    return LRO.ShapedSolution(
+        copy(s.inner.x),
+        [copy(b.X) for b in s.inner.blocks],
+    )
 end
 
 MOI.get(::Solver, ::MOI.SolverName) = "MadSDP"

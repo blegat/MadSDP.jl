@@ -6,7 +6,7 @@ import MadSDP
 
 function example(; scalars = 0, T = Float64)
     C = sparse(T[3 0.1 0; 0.1 2 0.2; 0 0.2 1])
-    A = [sparse(T[i == j == k for i = 1:3, j = 1:3]) for _ = 1:1, k = 1:3]
+    A = [sparse(T[i == j == k for i in 1:3, j in 1:3]) for _ in 1:1, k in 1:3]
     d = sparse(ones(T, scalars))
     L = sparse(reshape(T.(1:3scalars), 3, scalars))
     return LRO.Model([C], A, ones(T, 3), d, L, [3])

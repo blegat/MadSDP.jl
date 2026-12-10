@@ -75,7 +75,7 @@ total_dim(blocks::Vector{<:SDPBlock}) = sum(b -> b.n, blocks; init = 0)
 
 # `A = (A + A') / 2`
 function _symmetrize!(A::AbstractMatrix)
-    @inbounds for j in axes(A, 2), i = 1:(j-1)
+    @inbounds for j in axes(A, 2), i in 1:(j-1)
         v = (A[i, j] + A[j, i]) / 2
         A[i, j] = v
         A[j, i] = v
@@ -100,10 +100,10 @@ function _cholesky_factor!(L::Matrix{T}, M::Matrix{T}) where {T}
     end
     tol = eps(T)^2 * maximum(i -> abs(L[i, i]), axes(L, 1); init = zero(T))
     @inbounds for j in axes(L, 2)
-        for i = 1:(j-1)
+        for i in 1:(j-1)
             L[i, j] = zero(T)
         end
-        for i = (j+1):size(L, 1)
+        for i in (j+1):size(L, 1)
             if abs(L[i, j]) < tol
                 L[i, j] = zero(T)
             end
@@ -116,7 +116,7 @@ end
 function _inverse_from_cholesky!(Si::Matrix{T}, Ls::Matrix{T}) where {T}
     copyto!(Si, Ls)
     LinearAlgebra.LAPACK.potri!('L', Si)
-    @inbounds for j in axes(Si, 2), i = 1:(j-1)
+    @inbounds for j in axes(Si, 2), i in 1:(j-1)
         Si[i, j] = Si[j, i]
     end
     return Si
