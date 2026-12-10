@@ -10,7 +10,7 @@ function example(; scalars = 0, T = Float64)
     A = [sparse(T[i == j == k for i in 1:3, j in 1:3]) for _ in 1:1, k in 1:3]
     d = sparse(ones(T, scalars))
     L = sparse(reshape(T.(1:3scalars), 3, scalars))
-    return LRO.Model([C], A, ones(T, 3), d, L, [3])
+    return LRO.DualModel([C], A, ones(T, 3), d, L, [3])
 end
 
 @testset "QR Newton directions" begin
@@ -78,7 +78,7 @@ end
     for model in (
         example(),
         example(; scalars = 2),
-        LRO.Model(
+        LRO.DualModel(
             SparseMatrixCSC{Float64,Int}[],
             Matrix{SparseMatrixCSC{Float64,Int}}(undef, 0, 1),
             [1.0],
@@ -115,7 +115,7 @@ end
         schur = MadSDP.QRSchur(),
     )
     # An unconstrained multiplier gives a zero column of the weighted Jacobian.
-    model = LRO.Model(
+    model = LRO.DualModel(
         [sparse(ones(1, 1))],
         reshape([spzeros(1, 1)], 1, 1),
         [0.0],
@@ -133,7 +133,7 @@ end
         (1, [ones(1, 1), ones(1, 1)]),
         (2, [Matrix(Diagonal([1.0, 0.0])), Matrix(Diagonal([1.0, 0.0]))]),
     )
-        model = LRO.Model(
+        model = LRO.DualModel(
             [sparse(Matrix(1.0I, d, d))],
             reshape(sparse.(matrices), 1, 2),
             ones(2),
@@ -161,6 +161,30 @@ end
         iteration_allocations(solver)
         @test solver.status == MadNLP.REGULAR
         @test iteration_allocations(solver) == 0
+    end
+end
+
+@testset "Schur workspace policy" begin
+    dual = example(; scalars = 2)
+    model = LRO.primal_model(dual)
+    full = LRO.ModelWorkspace(model)
+    lean = LRO.ModelWorkspace(model; schur = false)
+    for input in (dual, model, full, lean),
+        schur in
+        (MadSDP.QRSchur(), MadSDP.DenseCholesky(), MadSDP.MadNLPSchur())
+
+        solver =
+            MadSDP.MadSDPSolver(input; schur, step = MadSDP.CholeskyBacktrack())
+        @test solver.model.model === model
+        @test isnothing(solver.model.schur_buffer) == (schur isa MadSDP.QRSchur)
+        if input isa LRO.ModelWorkspace
+            @test solver.model.jprod_buffer === input.jprod_buffer
+            @test solver.model.coefficient_buffer === input.coefficient_buffer
+        end
+        MadSDP.solve!(solver; verbose = false)
+        @test solver.status == MadNLP.SOLVE_SUCCEEDED
+        @test max(solver.inf_pr, solver.inf_du, solver.inf_compl) <=
+              solver.opt.tol
     end
 end
 

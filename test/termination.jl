@@ -8,7 +8,7 @@ import MadSDP
 
 function scalar_solver()
     one = sparse(ones(1, 1))
-    model = LRO.Model(
+    model = LRO.DualModel(
         [one],
         reshape([one], 1, 1),
         [1.0],
