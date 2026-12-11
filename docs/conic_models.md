@@ -40,12 +40,3 @@ For primal-dual solves with `DenseCholesky()`, `MadNLPSchur()`,
 `QRSchur()`, or `AugmentedKKT()`, JuMP can bridge an SOC to PSD before
 MadSDP receives the model. Use `JuMP.print_active_bridges(model)` to
 inspect the reformulation.
-
-`DualCentering()` accepts only PSD blocks. MOI’s default rotated-SOC-to-PSD
-bridge requires support for nonnegative constraints to handle dimension two.
-For this configuration, register the direct SOC-to-PSD bridge in JuMP
-before adding the constraint.
-
-```julia
-JuMP.add_bridge(model, MOI.Bridges.Constraint.SOCtoPSDBridge)
-```
