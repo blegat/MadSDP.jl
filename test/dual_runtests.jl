@@ -71,7 +71,7 @@ end
     @test s.status == MadNLP.SOLVE_SUCCEEDED
     @test isapprox(MadSDP.dual_objective(s), -4.0; atol = 1e-3)
     # The dual iterates stay feasible.
-    @test s.inf_du < 1e-10
+    @test s.inf_pr < 1e-10
 end
 
 @testset "dual: maxcut LRO example (val ≈ -18)" begin

@@ -6,7 +6,8 @@
 #   * wrap our IPM in a `SolverCore.AbstractOptimizationSolver` exposing
 #     `.stats` of type `SolverCore.GenericExecutionStats`;
 #   * implement `SolverCore.solve!` so the LRO optimiser can drive us;
-#   * implement `MOI.get` for `LRO.DualSolution` (primal X / x) and `MOI.SolverName`.
+#   * implement `MOI.get` for `LRO.DualSolution` (cone multipliers X / x)
+#     and `MOI.SolverName`.
 #
 # Then `MadSDP.Optimizer()` returns a pre-configured `LRO.Optimizer`.
 
@@ -86,7 +87,7 @@ function SolverCore.solve!(
         multipliers[LRO.MatrixIndex(i)] .= -block.X
     end
     SolverCore.set_constraint_multipliers!(stats, stats.multipliers)
-    SolverCore.set_residuals!(stats, s.inner.inf_du, s.inner.inf_pr)
+    SolverCore.set_residuals!(stats, s.inner.inf_pr, s.inner.inf_du)
     SolverCore.set_iter!(stats, s.inner.iter)
     SolverCore.set_time!(stats, time() - s.inner.start_time)
     return stats

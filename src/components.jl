@@ -47,13 +47,13 @@ Dual predictor-corrector method of [Nes25, Algorithm (7.13)]. It only
 carries `y` and `S = C - A*(y)` which stay feasible. Each iteration is
 either a damped Newton step on `ψₜ(y) = -log det S - t⟨b, y⟩` with `t` fixed,
 if the Newton decrement is larger than `β`, or a predictor step increasing
-`t`. The primal `X` is an estimate computed after each predictor step.
+`t`. The cone multiplier `X` is estimated after each predictor step.
 If `A` is `nothing`, it is set to the value `δ + ω*(2β / (1 - β)²)` of
 [Nes25, (7.11)] for which the theoretical guarantee holds; the default
 values `β = 0.2` and `A = 2` are the ones of the experiments of [Nes25, §9].
 
-The method needs a dual feasible start such as [`DualShift`](@ref), the
-default, or an [`InitialPoint`](@ref) whose `y` gives `S ≻ 0`. Scalar (LP)
+The method needs a strictly feasible native iterate such as [`DualShift`](@ref),
+the default, or an [`InitialPoint`](@ref) whose `y` gives `S ≻ 0`. Scalar (LP)
 blocks are not supported yet.
 
 [Nes25] Nesterov, Yurii. "Asymmetric Long-Step Primal-Dual Interior-Point
@@ -117,7 +117,8 @@ struct HKM <: AbstractDirection end
 """
     AbstractStepLength
 
-How the step lengths `α` (primal) and `β` (dual) are computed. A subtype `S`
+How the step lengths `α` (cone multipliers) and `β` (free variables and
+primal slacks) are computed. A subtype `S`
 implements
 * `step_workspace(S, T, n)`, stored in `block.step`,
 * `prepare_step!(S, block)` called once per iteration,
@@ -228,11 +229,11 @@ end
 """
     DualShift(initial_shift = 1.0, max_shift = 1e10)
 
-Dual feasible start `y = -ρ 1` with `X = I` and `x = 1`. If `S = C ≻ 0`,
-`ρ = 0`. Otherwise, `ρ` is twice the first value of `initial_shift,
-2 initial_shift, 4 initial_shift, ...` such that `S = C - A*(y)` has a
-Cholesky factorization, to stay away from the boundary. Errors if `ρ`
-exceeds `max_shift`.
+Strictly feasible native iterate `y = -ρ 1` with `X = I` and `x = 1`.
+If `S = C ≻ 0`, `ρ = 0`. Otherwise, `ρ` is twice the first value of
+`initial_shift, 2 initial_shift, 4 initial_shift, ...` such that
+`S = C - A*(y)` has a Cholesky factorization, to stay away from the
+boundary. Errors if `ρ` exceeds `max_shift`.
 """
 struct DualShift{T} <: AbstractInitialPoint
     initial_shift::T
@@ -243,11 +244,11 @@ DualShift() = DualShift(1.0, 1e10)
 """
     InitialPoint(X, y; x = nothing)
 
-Starts from the PSD blocks `X`, the multipliers `y` and the dual slacks
-`S = C - A*(y)`, so the dual residual is zero if `S` is positive definite.
-The scalar variables `x` default to ones and `z = d - C_linᵀ y`.
+Starts from the PSD multipliers `X`, free variables `y` and primal slacks
+`S = C - A*(y)`, so the primal residual is zero if `S` is positive definite.
+The scalar multipliers `x` default to ones and `z = d - C_linᵀ y`.
 For instance, `X = I` and `y = -(1 .+ vec(sum(abs, L, dims = 1)))` is a
-feasible start for the max-cut relaxation `min ⟨-L, X⟩, diag(X) = 1`.
+feasible start for the max-cut bound `min -sum(y), -L-Diagonal(y) ⪰ 0`.
 """
 struct InitialPoint{T,V} <: AbstractInitialPoint
     X::Vector{Matrix{T}}
@@ -297,7 +298,7 @@ MadNLPSchur() = MadNLPSchur(MadNLP.LapackCPUSolver)
     QRSchur()
 
 Sparse QR of the NT-scaled constraint matrix, without forming the normal
-matrix. Recover primal directions by orthogonal projection to avoid
+matrix. Recover cone-multiplier directions by orthogonal projection to avoid
 cancellation in `μ S⁻¹ - X + W A*(Δy) W`.
 
 Requires a `PrimalDual` algorithm with `NT()`, Float64 data, and linearly

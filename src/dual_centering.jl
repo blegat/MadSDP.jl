@@ -2,11 +2,12 @@
 # "Asymmetric Long-Step Primal-Dual Interior-Point Methods with Dual
 # Centering" — Algorithm (7.13).
 #
-# The method carries only `y` and the dual slacks `S_i = C_i - A*_i(y)`.
+# The method carries the native iterate `y` and primal slacks
+# `S_i = C_i - A*_i(y)`.
 # Every outer step is either:
 #   b) a damped Newton step on  ψ_t(y) = ζ(y) - t·⟨b,y⟩  with t fixed, or
 #   c) a single predictor step that also advances t.
-# ζ(y) = -Σ_i log det S_i is the dual log-det barrier; ν = Σ_i n_i.
+# ζ(y) = -Σ_i log det S_i is the primal log-det barrier; ν = Σ_i n_i.
 # The Hessian ∇²ζ(y) is the Schur complement with `L = R = S⁻¹`.
 
 mutable struct DualCenteringState{T}
@@ -122,7 +123,7 @@ function initialize_algorithm!(
     st.A = isnothing(a.A) ? T(a.δ + _omega_star(2 * a.β / (1 - a.β)^2)) : T(a.A)
     st.n_predictor = st.n_newton = 0
     _refresh_slacks!(solver) ||
-        error("MadSDP: the initial `y` does not give a dual slack `S ≻ 0`.")
+        error("MadSDP: the initial `y` does not give a primal slack `S ≻ 0`.")
     # Pick t₀ as the least-squares best fit minimising ‖∇ζ(y₀) - t·b‖²_{y₀}.
     # For F_y unbounded this is essential — pure ζ-centering would diverge.
     st.t = zero(T)
@@ -260,7 +261,7 @@ function _predictor_step!(solver::MadSDPSolver{T}) where {T}
     shat_n2 = _shat_norm2(solver.blocks, T)
     α = _solve_alpha(solver.blocks, st.A)
     solver.alpha = solver.beta = α
-    # Primal estimate X = (1/t) S⁻¹ ((1-α) Ŝ + α D) S⁻¹ at `y_k`.
+    # Cone-multiplier estimate X = (1/t) S⁻¹ ((1-α) Ŝ + α D) S⁻¹ at `y_k`.
     for b in solver.blocks
         @. b.buf = (1 - α) * b.work.Shat + α * b.work.D
         LinearAlgebra.mul!(b.buf2, b.Si, b.buf)
