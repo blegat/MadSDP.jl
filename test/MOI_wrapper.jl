@@ -72,8 +72,6 @@ function test_runtests()
             # Infeasibility detection — we hit `max_iter` instead of
             # producing an INFEASIBLE certificate.
             r"^test_conic_linear_INFEASIBLE",
-            r"^test_conic_(Rotated)?SecondOrderCone_INFEASIBLE",
-            "test_conic_SecondOrderCone_no_initial_bound",
             # Integer / SOS / Semi* — out of scope.
             r"^test_variable_solve_(Integer|ZeroOne)",
             r"^test_solve_SOS",

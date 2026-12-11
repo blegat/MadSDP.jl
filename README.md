@@ -168,4 +168,4 @@ The supported constraint types follow the `schur`, `algorithm`, and `direction` 
 
 Here, `MOI` is an alias for `MathOptInterface`. JuMP and MathOptInterface bridges reformulate scalar affine constraints, equalities, and PSD variables into these forms.
 
-The optimizer supports `MOI.Silent()` and `MOI.RawOptimizerAttribute` for setting options. It does not currently provide infeasibility or unboundedness certificates.
+The optimizer supports `MOI.Silent()` and `MOI.RawOptimizerAttribute` for setting options. When a solve does not converge, MadSDP checks its iterates for an infeasibility (Farkas) or unboundedness (recession) certificate and reports it if it verifies on the original model.
