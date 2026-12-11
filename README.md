@@ -119,7 +119,7 @@ The `direction`, `step`, and `centering` options configure the default `PrimalDu
 
 `RootKKT()` and `AugmentedKKT()` solve sparse augmented KKT systems with MadNLP's linear solvers, `MadNLP.MumpsSolver` by default, selected with the `linear_solver` keyword. They keep equality constraints outside the barrier with free multipliers. `RootKKT()` also handles second-order cones natively with Nesterov–Todd scaling. `RootKKT(cone_hessian = true)` uses the NT Hessian of a PSD block instead of its square root when it is sparser. See [docs/conic_models.md](docs/conic_models.md) for the details.
 
-`MadNLPSchur()` defaults to `MadNLP.LapackCPUSolver`. Pass a compatible `MadNLP.AbstractLinearSolver` type to select a different factorization backend.
+`MadNLPSchur()` defaults to `MadNLP.LapackCPUSolver`. Pass another MadNLP linear solver to select a different factorization backend.
 
 `QRSchur()` factors the NT-scaled constraint matrix with sparse QR instead of forming its normal matrix. It recovers primal search directions by orthogonal projection to avoid cancellation in the normal-equation recovery formula. It requires `PrimalDual` with the `NT()` direction, `Float64` data, and linearly independent constraints. It allocates during sparse matrix assembly and factorization and does not use `regularize_schur` or `max_schur_reg`. Compare its runtime and numerical behavior with the normal-matrix solvers on your problem.
 

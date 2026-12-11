@@ -50,6 +50,13 @@ function SparseKKTSystem{T}(
     for i in 1:n
         matrix.nzval[diagonal[i]] = i <= npositive ? one(T) : -one(T)
     end
+    opt = MadNLP.default_options(linear_solver)
+    unknown = MadNLP.set_options!(opt, pairs(options))
+    if !isempty(unknown)
+        throw(
+            ArgumentError("Unknown options $(keys(unknown)) of $linear_solver"),
+        )
+    end
     vector() = zeros(T, n)
     return SparseKKTSystem(
         matrix,
@@ -57,7 +64,7 @@ function SparseKKTSystem{T}(
         diagonal,
         Int(npositive),
         Int(nregularized),
-        _linear_solver(linear_solver, matrix; options...),
+        MadNLP.create_linear_solver(linear_solver, matrix; opt),
         vector(),
         ones(T, n),
         zeros(Int, n),
@@ -119,7 +126,8 @@ function factorize!(sys::SparseKKTSystem{T}, opt::MadSDPOptions) where {T}
     sys.regularization = zero(T)
     n, npositive = length(sys.diagonal), sys.npositive
     for _ in 1:(opt.max_schur_reg)
-        if _factorize!(sys.linear_solver) && (
+        MadNLP.factorize!(sys.linear_solver)
+        if MadNLP.is_factorized(sys.linear_solver) && (
             !MadNLP.is_inertia(sys.linear_solver) ||
             MadNLP.inertia(sys.linear_solver) == (npositive, 0, n - npositive)
         )
@@ -188,35 +196,3 @@ function solve!(sys::SparseKKTSystem{T}, opt::MadSDPOptions) where {T}
     sys.rhs .*= sys.scale
     return
 end
-
-# TODO: MadNLP has no uniform way to construct a linear solver with keyword
-# options and to tell whether its factorization succeeded, so we handle each
-# solver. Simplify once MadNLP provides one.
-function _linear_solver(constructor::Type, matrix; options...)
-    opt = MadNLP.default_options(constructor)
-    for (key, value) in options
-        setproperty!(opt, key, value)
-    end
-    return constructor(matrix; opt)
-end
-
-function _factorize!(linear_solver)
-    try
-        MadNLP.factorize!(linear_solver)
-    catch err
-        if err isa MadNLP.FactorizationException
-            return false
-        end
-        rethrow()
-    end
-    return _factorization_succeeded(linear_solver)
-end
-
-_factorization_succeeded(::MadNLP.AbstractLinearSolver) = true
-function _factorization_succeeded(solver::MadNLP.UmfpackSolver)
-    return SparseArrays.UMFPACK.issuccess(solver.inner)
-end
-function _factorization_succeeded(solver::MadNLP.LDLSolver)
-    return MadNLP.LDLF.factorized(solver.inner) && all(isfinite, solver.inner.d)
-end
-_factorization_succeeded(solver::MadNLP.MumpsSolver) = !solver.is_singular

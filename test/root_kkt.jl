@@ -43,7 +43,7 @@ import MathOptInterface as MOI
             Inf,
         ) < 1e-6
         @test optimizer.solver.inner.schur.system.linear_solver isa
-              schur.linear_solver
+              MadNLP.solver_type(schur.linear_solver)
         for (key, value) in pairs(schur.options)
             @test getproperty(
                 optimizer.solver.inner.schur.system.linear_solver.opt,
@@ -51,6 +51,15 @@ import MathOptInterface as MOI
             ) == value
         end
     end
+end
+@testset "Unknown linear solver option" begin
+    model = JuMP.Model(MadSDP.Optimizer)
+    JuMP.set_silent(model)
+    JuMP.set_attribute(model, "schur", MadSDP.RootKKT(mumps_pivtl = 1e-8))
+    JuMP.@variable(model, x)
+    JuMP.@constraint(model, [1 x; x 1] in JuMP.PSDCone())
+    JuMP.@objective(model, Min, x)
+    @test_throws ArgumentError JuMP.optimize!(model)
 end
 @testset "Cone Hessian triangular coordinates" begin
     for T in (Float32, Float64), n in (3, 4)

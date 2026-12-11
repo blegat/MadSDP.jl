@@ -18,7 +18,7 @@ SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 FastLapackInterface = "2"
 LinearAlgebra = "1.10"
 LowRankOpt = "0.3"
-MadNLP = "0.11"
+MadNLP = "0.12"
 MathOptInterface = "1.40"
 NLPModels = "0.21"
 Printf = "1.10"
@@ -28,3 +28,4 @@ julia = "1.10"
 
 [sources]
 LowRankOpt = {url = "https://github.com/blegat/LowRankOpt.jl", rev = "bl/scalar-cone-indices"}
+MadNLP = {url = "https://github.com/MadNLP/MadNLP.jl", rev = "master", subdir = "MadNLP"}
