@@ -181,8 +181,10 @@ end
         @test solver.workspace.model === model
         @test isnothing(solver.workspace.schur_buffer) ==
               (schur isa Union{MadSDP.QRSchur,MadSDP.RootKKT})
-        @test isnothing(solver.workspace.coefficient_buffer) ==
-              (schur isa MadSDP.RootKKT)
+        @test (
+            eltype(solver.workspace.coefficient_buffer) <:
+            LRO.DenseColumnCoefficients
+        ) == (schur isa MadSDP.RootKKT)
         if input isa LRO.ModelWorkspace && !(schur isa MadSDP.RootKKT)
             @test solver.workspace.jprod_buffer === input.jprod_buffer
             @test solver.workspace.coefficient_buffer ===

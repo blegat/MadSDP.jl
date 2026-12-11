@@ -1,235 +1,213 @@
-# Augment with scaled cone directions rather than forming normal equations.
-struct RootKKTIndices
-    psd::Vector{Matrix{Int}}
-    soc::Vector{Matrix{Int}}
-    scalar::Vector{Int}
-    equality::Vector{Int}
-    eq_rows::Vector{Int}
-    eq_cols::Vector{Int}
-    diagonal::Vector{Int}
-    psd_hessian::Vector{Matrix{Int}}
-    soc_hessian::Vector{Matrix{Int}}
-end
-function RootKKTIndices()
-    return RootKKTIndices(
-        Matrix{Int}[],
-        Matrix{Int}[],
-        Int[],
-        Int[],
-        Int[],
-        Int[],
-        Int[],
-        Matrix{Int}[],
-        Matrix{Int}[],
-    )
-end
+# Augmented KKT system with NT-scaled cone rows instead of normal equations.
+# The rows are the free variables `Δy`, the equality multipliers, then each
+# cone. A cone with coefficients `A` contributes
+#     [ 0   Bᵀ ] [Δy]
+#     [ B   -I ] [ v]
+# with `B = svec(Gᵀ A G)` for PSD blocks, `G A` for SOC blocks and
+# `√(x/z) C_linᵀ` for the nonnegative rows; the cone directions are recovered
+# from `v`. With `cone_hessian`, a PSD block may instead contribute
+# `[0 Aᵀ; A -H⁻¹]` where `H` is its NT Hessian. It is chosen for the blocks
+# where it has fewer structural nonzeros since it keeps the sparsity of `A`.
+# The SOC blocks keep the square root form: the condition number of their
+# Hessian grows like `1/μ²`.
 
-mutable struct RootKKTWorkspace{T,E}
-    equality::E
-    soc::Vector{SOCBlock{T}}
-    entries::Vector{Tuple{Vector{Int},Matrix{T}}}
-    matrix::SparseArrays.SparseMatrixCSC{T,Int32}
-    indices::RootKKTIndices
-    linear_solver::Any
-    linear_solver_type::Type
-    linear_solver_options::NamedTuple
-    rhs::Vector{T}
-    scale::Vector{T}
-    saved_rhs::Vector{T}
-    refinement::Vector{T}
-    trial::Vector{T}
-    cone_offset::Int
-    regularization::T
-    cone_hessian::Bool
-    psd_cone_hessian::BitVector
-    soc_cone_hessian::BitVector
-end
 needs_schur_buffer(::RootKKT) = false
-needs_jacobian_buffers(::RootKKT) = false
+needs_dense_columns(::RootKKT) = true
 function check_schur(::RootKKT, ::AbstractAlgorithm)
     return throw(ArgumentError("RootKKT requires PrimalDual with NT scaling."))
 end
 check_schur(::RootKKT, ::PrimalDual{<:NT}) = nothing
-function schur_workspace(component::RootKKT, ::Type{T}, n, model) where {T}
-    eq = schur_workspace(AugmentedKKT(), T, n, model)
-    return RootKKTWorkspace(
-        eq,
-        SOCBlock{T}[
-            SOCBlock(eq.model, idx) for
-            idx in LRO.second_order_indices(eq.model)
-        ],
-        Tuple{Vector{Int},Matrix{T}}[],
-        SparseArrays.spzeros(T, Int32, 0, 0),
-        RootKKTIndices(),
-        nothing,
+
+# Rows `offset+1:offset+nrows` of one cone.
+struct RootCone
+    offset::Int
+    hessian::Bool
+    # Position of each coefficient, 0 if it is not stored
+    coefficients::Matrix{Int}
+    # Positions of the lower triangle of `-H⁻¹`, empty without `hessian`
+    hessian_positions::Matrix{Int}
+end
+
+struct RootKKTWorkspace{T,S}
+    system::S
+    psd::Vector{RootCone}
+    soc::Vector{RootCone}
+    # SOC coefficients `A` of `c - A y` on their nonzero columns, and `G A`
+    soc_coefficients::Vector{Matrix{T}}
+    soc_weighted::Vector{Matrix{T}}
+    scalar_offset::Int
+    scalar_positions::Vector{Int}       # one per nonzero of `C_lin`
+    equality_positions::Vector{Int}     # one per nonzero of `C_eq`
+end
+
+needs_normal_equations(::RootKKTWorkspace) = false
+
+# Row `r` of the triangular coordinates is the entry `(p, q)`, `p ≤ q`.
+_svec_entries(n) = ((p, q) for q in 1:n for p in 1:q)
+_svec_length(n) = n * (n + 1) ÷ 2
+
+# Adds the pattern of a cone to `rows` and `cols` and returns whether it uses
+# the Hessian form.
+function _cone_pattern!(rows, cols, offset, nonzero, columns, cone_hessian)
+    nrows, ncols = size(nonzero)
+    hessian =
+        cone_hessian &&
+        nrows * (nrows + 1) ÷ 2 + count(nonzero) < nrows * (ncols + 1)
+    for (c, j) in enumerate(columns), r in 1:nrows
+        if !hessian || nonzero[r, c]
+            push!(rows, offset + r)
+            push!(cols, j)
+        end
+    end
+    if hessian
+        for c in 1:nrows, r in c:nrows
+            push!(rows, offset + r)
+            push!(cols, offset + c)
+        end
+    end
+    return hessian
+end
+
+function RootCone(system, offset, nrows, columns, hessian)
+    coefficients =
+        [position(system, offset + r, j) for r in 1:nrows, j in columns]
+    hessian_positions = if hessian
+        [
+            r >= c ? position(system, offset + r, offset + c) : 0 for
+            r in 1:nrows, c in 1:nrows
+        ]
+    else
+        zeros(Int, 0, 0)
+    end
+    return RootCone(offset, hessian, coefficients, hessian_positions)
+end
+
+function schur_workspace(
+    component::RootKKT,
+    ::Type{T},
+    m,
+    workspace::LRO.ModelWorkspace,
+) where {T}
+    model = workspace.model
+    C, E = model.C_lin, model.C_eq
+    rows, cols = Int[], Int[]
+    offset = m + size(E, 2)
+    psd = Tuple{Int,Int,Bool}[]
+    for i in LRO.matrix_indices(model)
+        J = LRO.dense_columns(workspace, i)
+        d = LRO.side_dimension(model, i)
+        entries = collect(_svec_entries(d))
+        nonzero = [
+            !iszero(J.A[p+(q-1)*d, c]) for
+            (p, q) in entries, c in eachindex(J.columns)
+        ]
+        hessian = _cone_pattern!(
+            rows,
+            cols,
+            offset,
+            nonzero,
+            J.columns,
+            component.cone_hessian,
+        )
+        push!(psd, (offset, _svec_length(d), hessian))
+        offset += _svec_length(d)
+    end
+    cone = LRO.VectorizedConeVector(model.constant, model.dim)
+    soc = Int[]
+    soc_columns, soc_coefficients = Vector{Int}[], Matrix{T}[]
+    for i in LRO.second_order_indices(model)
+        J = model.jacobian[Base.to_index(cone, i), :]
+        columns = findall(j -> !isempty(SparseArrays.nzrange(J, j)), axes(J, 2))
+        A = -Matrix{T}(J[:, columns])
+        _cone_pattern!(rows, cols, offset, .!iszero.(A), columns, false)
+        push!(soc, offset)
+        push!(soc_columns, columns)
+        push!(soc_coefficients, A)
+        offset += size(A, 1)
+    end
+    scalar_offset = offset
+    for k in axes(C, 2), p in SparseArrays.nzrange(C, k)
+        push!(rows, scalar_offset + k)
+        push!(cols, C.rowval[p])
+    end
+    for k in axes(E, 2), p in SparseArrays.nzrange(E, k)
+        push!(rows, m + k)
+        push!(cols, E.rowval[p])
+    end
+    system = SparseKKTSystem{T}(
+        rows,
+        cols,
+        scalar_offset + size(C, 2),
+        m,
+        m + size(E, 2),
         component.linear_solver,
         component.options,
-        T[],
-        T[],
-        T[],
-        T[],
-        T[],
-        0,
-        zero(T),
-        component.cone_hessian,
-        BitVector(),
-        BitVector(),
+    )
+    psd_cones = map(LRO.matrix_indices(model), psd) do i, (o, n, h)
+        return RootCone(system, o, n, LRO.dense_columns(workspace, i).columns, h)
+    end
+    soc_cones = map(soc, soc_columns, soc_coefficients) do o, c, A
+        return RootCone(system, o, size(A, 1), c, false)
+    end
+    return RootKKTWorkspace(
+        system,
+        psd_cones,
+        soc_cones,
+        soc_coefficients,
+        map(similar, soc_coefficients),
+        scalar_offset,
+        [
+            position(system, scalar_offset + k, C.rowval[p]) for k in
+                                                                 axes(C, 2) for
+            p in SparseArrays.nzrange(C, k)
+        ],
+        [
+            position(system, m + k, E.rowval[p]) for k in axes(E, 2) for
+            p in SparseArrays.nzrange(E, k)
+        ],
     )
 end
 
-function _initialize_root_kkt!(ws::RootKKTWorkspace{T}, solver) where {T}
-    n = solver.m
-    offset = ws.cone_offset = n + length(ws.equality.eta)
-    pairs = Tuple{Int,Int}[]
-    model = ws.equality.model
-    transpose_jacobian = SparseArrays.sparse(model.jacobian')
-    for idx in LRO.matrix_indices(solver.model)
-        d = LRO.side_dimension(solver.model, idx)
-        first = model.dim.offsets[idx.value]+1
-        rows = first:(first+d*d-1)
-        block = transpose_jacobian[:, rows]
-        cols = sort!(unique(SparseArrays.rowvals(block)))
-        A = -Matrix(transpose(block[cols, :]))
-        push!(ws.entries, (cols, A))
-        k = d*(d+1)÷2
-        nonzeros=0
-        for column in axes(A, 2), q in 1:d, p in 1:q
-            nonzeros+=!iszero(A[p+(q-1)*d, column])
+function _set_identity!(system, cone::RootCone, nrows)
+    for r in 1:nrows
+        system.matrix.nzval[system.diagonal[cone.offset+r]] = -1
+    end
+    return
+end
+
+function _assemble!(system, cone::RootCone, b::SDPBlock{T}, J) where {T}
+    K, dir = system.matrix, b.work.dir
+    entries = _svec_entries(b.n)
+    if cone.hessian
+        LinearAlgebra.mul!(dir.W, dir.Gi', dir.Gi)
+        _set_psd_hessian!(K, cone.hessian_positions, dir.W)
+    else
+        _set_identity!(system, cone, _svec_length(b.n))
+    end
+    for c in eachindex(J.columns)
+        A = reshape(view(J.A, :, c), b.n, b.n)
+        if cone.hessian
+            copyto!(b.buf2, A)
+        else
+            LinearAlgebra.mul!(b.buf, A, dir.G)
+            LinearAlgebra.mul!(b.buf2, dir.G', b.buf)
         end
-        cone_hessian=ws.cone_hessian && k*(k+1)÷2+nonzeros < k*(length(cols)+1)
-        push!(ws.psd_cone_hessian, cone_hessian)
-        for (column, j) in enumerate(cols)
-            row=offset
-            for q in 1:d, p in 1:q
-                row+=1
-                if !cone_hessian || !iszero(A[p+(q-1)*d, column])
-                    push!(pairs, (row, j))
-                end
+        for (r, (p, q)) in enumerate(entries)
+            index = cone.coefficients[r, c]
+            if !iszero(index)
+                K.nzval[index] = b.buf2[p, q] * (p == q ? one(T) : sqrt(T(2)))
             end
         end
-        if cone_hessian
-            for column in 1:k, row in column:k
-                push!(pairs, (offset+row, offset+column))
-            end
-        end
-        offset += k
     end
-    for b in ws.soc
-        nrows = length(b.X)
-        cone_hessian=ws.cone_hessian &&
-                     nrows*(nrows+1)÷2+count(!iszero, b.A) <
-                     nrows*(length(b.columns)+1)
-        push!(ws.soc_cone_hessian, cone_hessian)
-        for (column, j) in enumerate(b.columns), i in 1:nrows
-            if !cone_hessian || !iszero(b.A[i, column])
-                push!(pairs, (offset+i, j))
-            end
-        end
-        if cone_hessian
-            for column in 1:nrows, row in column:nrows
-                push!(pairs, (offset+row, offset+column))
-            end
-        end
-        offset += nrows
+    return
+end
+
+function _assemble!(system, cone::RootCone, b::SOCBlock, A, weighted)
+    _set_identity!(system, cone, length(b.X))
+    LinearAlgebra.mul!(weighted, b.G, A)
+    for (index, value) in zip(cone.coefficients, weighted)
+        system.matrix.nzval[index] = value
     end
-    C = solver.workspace.model.C_lin
-    for k in axes(C, 2), p in SparseArrays.nzrange(C, k)
-        push!(pairs, (offset+k, C.rowval[p]))
-    end
-    offset += solver.n_scalar
-    I, J, V = SparseArrays.findnz(ws.equality.E)
-    for k in eachindex(V)
-        push!(pairs, (n+I[k], J[k]))
-    end
-    for i in 1:offset
-        push!(pairs, (i, i))
-    end
-    ws.matrix = SparseArrays.sparse(
-        Int32[first(p) for p in pairs],
-        Int32[last(p) for p in pairs],
-        ones(T, length(pairs)),
-        offset,
-        offset,
-    )
-    positions = SparseArrays.SparseMatrixCSC(
-        size(ws.matrix, 1),
-        size(ws.matrix, 2),
-        ws.matrix.colptr,
-        ws.matrix.rowval,
-        collect(1:SparseArrays.nnz(ws.matrix)),
-    )
-    psd_positions, soc_positions = Matrix{Int}[], Matrix{Int}[]
-    offset = ws.cone_offset
-    psd_hessian, soc_hessian=Matrix{Int}[], Matrix{Int}[]
-    for (block_index, (b, (columns, A))) in
-        enumerate(zip(solver.blocks, ws.entries))
-        nrows = b.n*(b.n+1)÷2
-        push!(
-            psd_positions,
-            [positions[offset+i, j] for i in 1:nrows, j in columns],
-        )
-        push!(
-            psd_hessian,
-            ws.psd_cone_hessian[block_index] ?
-            [
-                i>=j ? positions[offset+i, offset+j] : 0 for
-                i in 1:nrows, j in 1:nrows
-            ] : zeros(Int, 0, 0),
-        )
-        offset += nrows
-    end
-    for (block_index, b) in enumerate(ws.soc)
-        nrows = length(b.X)
-        push!(
-            soc_positions,
-            [positions[offset+i, j] for i in 1:nrows, j in b.columns],
-        )
-        push!(
-            soc_hessian,
-            ws.soc_cone_hessian[block_index] ?
-            [
-                i>=j ? positions[offset+i, offset+j] : 0 for
-                i in 1:nrows, j in 1:nrows
-            ] : zeros(Int, 0, 0),
-        )
-        offset += nrows
-    end
-    scalar_positions = zeros(Int, SparseArrays.nnz(C))
-    for k in axes(C, 2), p in SparseArrays.nzrange(C, k)
-        scalar_positions[p] = positions[offset+k, C.rowval[p]]
-    end
-    eq_positions = [positions[n+I[k], J[k]] for k in eachindex(V)]
-    diagonal = [positions[i, i] for i in axes(ws.matrix, 1)]
-    ws.indices = RootKKTIndices(
-        psd_positions,
-        soc_positions,
-        scalar_positions,
-        eq_positions,
-        I,
-        J,
-        diagonal,
-        psd_hessian,
-        soc_hessian,
-    )
-    total = size(ws.matrix, 1)
-    ws.rhs = zeros(T, total)
-    ws.scale = ones(T, total)
-    ws.saved_rhs = zeros(T, total)
-    ws.refinement = zeros(T, total)
-    ws.trial = zeros(T, total)
-    # Static LDL constructors perform an initial numeric factorization.
-    # A signed identity preserves the symbolic pattern and is nonsingular.
-    fill!(ws.matrix.nzval, zero(T))
-    for i in axes(ws.matrix, 1)
-        ws.matrix.nzval[ws.indices.diagonal[i]] =
-            i <= solver.m ? one(T) : -one(T)
-    end
-    ws.linear_solver = root_linear_solver(
-        ws.linear_solver_type,
-        ws.matrix,
-        solver.m;
-        ws.linear_solver_options...,
-    )
     return
 end
 
@@ -237,532 +215,200 @@ function factorize_schur!(
     ws::RootKKTWorkspace{T},
     solver::MadSDPSolver,
 ) where {T}
-    if isnothing(ws.linear_solver)
-        _initialize_root_kkt!(ws, solver)
-    end
-    K = ws.matrix
+    system = ws.system
+    K = system.matrix
     fill!(K.nzval, zero(T))
-    for i in (ws.cone_offset+1):length(ws.rhs)
-        K.nzval[ws.indices.diagonal[i]]=-one(T)
+    for (i, (cone, b)) in enumerate(zip(ws.psd, solver.blocks))
+        J = LRO.dense_columns(solver.workspace, LRO.MatrixIndex(i))
+        _assemble!(system, cone, b, J)
     end
-    offset = ws.cone_offset
-    fill!(ws.scale, one(T))
-    ws.scale[1:solver.m] .= zero(T)
-    for (block_index, (b, (cols, A))) in
-        enumerate(zip(solver.blocks, ws.entries))
-        G = b.work.dir.G
-        if ws.psd_cone_hessian[block_index]
-            LinearAlgebra.mul!(b.work.dir.W, b.work.dir.Gi', b.work.dir.Gi)
-            _set_psd_hessian!(
-                K,
-                ws.indices.psd_hessian[block_index],
-                b.work.dir.W,
-            )
-        end
-        for (k, j) in enumerate(cols)
-            if ws.psd_cone_hessian[block_index]
-                copyto!(b.buf2, reshape(view(A, :, k), b.n, b.n))
-            else
-                LinearAlgebra.mul!(b.buf, reshape(view(A, :, k), b.n, b.n), G)
-                LinearAlgebra.mul!(b.buf2, G', b.buf)
-            end
-            row = offset
-            for q in 1:b.n, p in 1:q
-                row += 1
-                value = b.buf2[p, q] * (p == q ? one(T) : sqrt(T(2)))
-                index=ws.indices.psd[block_index][row-offset, k]
-                if !iszero(index)
-                    K.nzval[index]=value
-                end
-                ws.scale[j] += abs2(value)
-            end
-        end
-        offset += b.n*(b.n+1)÷2
-    end
-    for (block_index, b) in enumerate(ws.soc)
-        if ws.soc_cone_hessian[block_index]
-            for j in eachindex(b.X), i in j:length(b.X)
-                K.nzval[ws.indices.soc_hessian[block_index][i, j]]=-LinearAlgebra.dot(
-                    view(b.Gi, :, i),
-                    view(b.Gi, :, j),
-                )
-            end
-        end
-        for (k, j) in enumerate(b.columns), i in eachindex(b.X)
-            value =
-                ws.soc_cone_hessian[block_index] ? b.A[i, k] :
-                b.weighted_A[i, k]
-            index=ws.indices.soc[block_index][i, k]
-            if !iszero(index)
-                K.nzval[index]=value
-            end
-            ws.scale[j] += abs2(value)
-        end
-        offset += length(b.X)
+    for (i, (cone, b)) in enumerate(zip(ws.soc, solver.soc))
+        _assemble!(system, cone, b, ws.soc_coefficients[i], ws.soc_weighted[i])
     end
     C = solver.workspace.model.C_lin
     for k in axes(C, 2)
-        weight = sqrt(solver.x[k]*solver.zinv[k])
+        K.nzval[system.diagonal[ws.scalar_offset+k]] = -1
+        weight = sqrt(solver.x[k] * solver.zinv[k])
         for p in SparseArrays.nzrange(C, k)
-            j = C.rowval[p]
-            value = weight*C.nzval[p]
-            K.nzval[ws.indices.scalar[p]] = value
-            ws.scale[j] += abs2(value)
+            K.nzval[ws.scalar_positions[p]] = weight * C.nzval[p]
         end
     end
-    if ws.cone_hessian
-        ws.scale[1:solver.m] .= zero(T)
-        for i in (ws.cone_offset+1):length(ws.rhs)
-            ws.scale[i]=inv(sqrt(-K.nzval[ws.indices.diagonal[i]]))
-        end
-        for j in 1:solver.m, p in SparseArrays.nzrange(K, j)
-            row=K.rowval[p]
-            if row > ws.cone_offset
-                ws.scale[j]+=abs2(K.nzval[p]*ws.scale[row])
-            end
-        end
+    E = solver.workspace.model.C_eq
+    for (p, index) in enumerate(ws.equality_positions)
+        K.nzval[index] = -E.nzval[p]
     end
-    for i in 1:solver.m
-        ws.scale[i] = iszero(ws.scale[i]) ? one(T) : inv(sqrt(ws.scale[i]))
+    equilibrate!(system)
+    return factorize!(system, solver.opt)
+end
+
+# Negative scaled complementarity direction before the `B Δy` term.
+function _rhs!(
+    rhs,
+    cone::RootCone,
+    b::SDPBlock{T},
+    rd_nonzero,
+    mu,
+    corrected,
+) where {T}
+    dir = b.work.dir
+    fill!(b.buf2, zero(T))
+    for k in 1:b.n
+        b.buf2[k, k] = dir.D[k] - mu / dir.D[k]
     end
-    ws.scale[(solver.m+1):ws.cone_offset] .= zero(T)
-    I, J, V = ws.indices.eq_rows,
-    ws.indices.eq_cols,
-    SparseArrays.nonzeros(ws.equality.E)
-    for k in eachindex(V)
-        K.nzval[ws.indices.equality[k]] = V[k]
-        ws.scale[solver.m+I[k]] += abs2(V[k]*ws.scale[J[k]])
+    if rd_nonzero
+        LinearAlgebra.mul!(b.buf, b.Rd, dir.G)
+        LinearAlgebra.mul!(b.buf2, dir.G', b.buf, true, true)
     end
-    for i in (solver.m+1):ws.cone_offset
-        ws.scale[i] = iszero(ws.scale[i]) ? one(T) : inv(sqrt(ws.scale[i]))
+    if corrected
+        b.buf2 .-= dir.RNT
     end
-    for j in axes(K, 2), p in SparseArrays.nzrange(K, j)
-        K.nzval[p] *= ws.scale[K.rowval[p]]*ws.scale[j]
+    if cone.hessian
+        LinearAlgebra.mul!(b.buf, dir.Gi', b.buf2)
+        LinearAlgebra.mul!(b.buf2, b.buf, dir.Gi)
+        _symmetrize!(b.buf2)
     end
-    ws.regularization = zero(T)
-    for attempt in 1:solver.opt.max_schur_reg
-        succeeded = try
-            MadNLP.factorize!(ws.linear_solver)
-            factorization_succeeded(ws.linear_solver)
-        catch err
-            if err isa MadNLP.FactorizationException
-                false
-            else
-                rethrow()
-            end
-        end
-        if succeeded && MadNLP.is_inertia(ws.linear_solver)
-            succeeded =
-                MadNLP.inertia(ws.linear_solver) ==
-                (solver.m, 0, length(ws.rhs)-solver.m)
-        end
-        if succeeded
-            return true
-        end
-        old = ws.regularization
-        ws.regularization =
-            iszero(old) ? max(eps(T), solver.opt.regularize_schur) : 10old
-        for i in 1:ws.cone_offset
-            K.nzval[ws.indices.diagonal[i]] +=
-                (i <= solver.m ? 1 : -1)*(ws.regularization-old)
-        end
+    for (r, (p, q)) in enumerate(_svec_entries(b.n))
+        rhs[cone.offset+r] = b.buf2[p, q] * (p == q ? one(T) : sqrt(T(2)))
     end
-    return false
+    return
+end
+
+function _rhs!(rhs, cone::RootCone, b::SOCBlock, mu, corrected)
+    _soc_inverse!(b.work1, b.lambda)
+    @. b.work1 = mu * b.work1 - b.lambda
+    LinearAlgebra.mul!(b.work1, b.G, b.Rd, -1, true)
+    if corrected
+        b.work1 .+= b.correction
+    end
+    for r in eachindex(b.work1)
+        rhs[cone.offset+r] = -b.work1[r]
+    end
+    return
+end
+
+# Recovers `ΔX` directly from the cone rows without subtracting large
+# matrices, and `ΔS = Rd - A Δy`.
+function _recover!(cone::RootCone, b::SDPBlock{T}, i, solver, rhs) where {T}
+    dir = b.work.dir
+    J_dy = LRO.unsafe_jprod(solver.workspace, solver.dely, LRO.MatrixIndex(i))
+    copyto!(b.work.delS, b.Rd)
+    _axpy_sparse_dense!(b.work.delS, one(T), J_dy)
+    _symmetrize!(b.work.delS)
+    for (r, (p, q)) in enumerate(_svec_entries(b.n))
+        value = rhs[cone.offset+r] / (p == q ? one(T) : sqrt(T(2)))
+        b.buf[p, q] = b.buf[q, p] = value
+    end
+    if cone.hessian
+        copyto!(b.work.delX, b.buf)
+        LinearAlgebra.mul!(b.buf2, dir.Gi, b.buf)
+        LinearAlgebra.mul!(dir.M, b.buf2, dir.Gi')
+    else
+        copyto!(dir.M, b.buf)
+        LinearAlgebra.mul!(b.buf2, dir.G, b.buf)
+        LinearAlgebra.mul!(b.work.delX, b.buf2, dir.G')
+    end
+    _symmetrize!(b.work.delX)
+    # NT coordinates of `ΔS` for the corrector and the step length
+    LinearAlgebra.mul!(b.buf2, b.work.delS, dir.G)
+    LinearAlgebra.mul!(dir.tmp, dir.G', b.buf2)
+    return
+end
+
+function _recover!(cone::RootCone, b::SOCBlock, i, solver, rhs)
+    LinearAlgebra.mul!(b.delX, b.G, view(rhs, cone.offset .+ eachindex(b.X)))
+    LRO.jprod!(solver.workspace, solver.dely, b.delS, LRO.SOCIndex(i))
+    b.delS .+= b.Rd
+    return
 end
 
 function solve_directions!(
-    ws::RootKKTWorkspace{T},
-    solver::MadSDPSolver,
+    ws::RootKKTWorkspace,
+    solver::MadSDPSolver{T},
     mu::T,
     corrected::Bool,
 ) where {T}
-    ws.rhs[1:solver.m] .= solver.Rp
-    ws.rhs[(solver.m+1):ws.cone_offset] .= ws.equality.residual
-    offset = ws.cone_offset
-    for (i, b) in enumerate(solver.blocks)
-        dir = b.work.dir
-        # Negative scaled complementarity direction before the B*Δy term.
-        fill!(b.buf2, zero(T))
-        for k in 1:b.n
-            b.buf2[k, k] = dir.D[k] - mu/dir.D[k]
-        end
-        if solver.rd_nonzero[i]
-            LinearAlgebra.mul!(b.buf, b.Rd, dir.G)
-            LinearAlgebra.mul!(b.buf2, dir.G', b.buf, true, true)
-        end
-        if corrected
-            b.buf2 .-= dir.RNT
-        end
-        if ws.psd_cone_hessian[i]
-            LinearAlgebra.mul!(b.buf, dir.Gi', b.buf2)
-            LinearAlgebra.mul!(b.buf2, b.buf, dir.Gi)
-            _symmetrize!(b.buf2)
-        end
-        for q in 1:b.n, p in 1:q
-            offset += 1
-            ws.rhs[offset] = b.buf2[p, q]*(p == q ? one(T) : sqrt(T(2)))
-        end
+    rhs = ws.system.rhs
+    m, eq = solver.m, solver.equality
+    rhs[1:m] .= solver.Rp
+    rhs[m .+ eachindex(eq.residual)] .= .-eq.residual
+    for (i, (cone, b)) in enumerate(zip(ws.psd, solver.blocks))
+        _rhs!(rhs, cone, b, solver.rd_nonzero[i], mu, corrected)
     end
-    for (block_index, b) in enumerate(ws.soc)
-        _soc_inverse!(b.work1, b.lambda)
-        @. b.work1 = mu*b.work1-b.lambda
-        LinearAlgebra.mul!(b.work2, b.G, b.Rd)
-        b.work1 .-= b.work2
-        if corrected
-            b.work1 .+= b.correction
-        end
-        if ws.soc_cone_hessian[block_index]
-            LinearAlgebra.mul!(b.work2, b.Gi, b.work1)
-        end
-        for i in eachindex(b.X)
-            ws.rhs[offset+i] =
-                ws.soc_cone_hessian[block_index] ? -b.work2[i] : -b.work1[i]
-        end
-        offset += length(b.X)
+    for (cone, b) in zip(ws.soc, solver.soc)
+        _rhs!(rhs, cone, b, mu, corrected)
     end
     for k in 1:solver.n_scalar
-        weight = sqrt(solver.x[k]*solver.zinv[k])
-        q =
-            mu*solver.zinv[k] - solver.x[k] -
-            solver.x[k]*solver.zinv[k]*solver.Rd_lin[k]
+        x, zinv = solver.x[k], solver.zinv[k]
+        q = mu * zinv - x - x * zinv * solver.Rd_lin[k]
         if corrected
             q += solver.corr_lin[k]
         end
-        ws.rhs[offset+k] = -q/weight
+        rhs[ws.scalar_offset+k] = -q / sqrt(x * zinv)
     end
-    _root_linear_solve!(ws, solver)
-    solver.dely .= view(ws.rhs, 1:solver.m)
-    ws.equality.delta_eta .= view(ws.rhs, (solver.m+1):ws.cone_offset)
-    # Recover the cone direction directly; avoid subtracting large matrices.
-    offset = ws.cone_offset
-    for (i, b) in enumerate(solver.blocks)
-        columns, coefficients = ws.entries[i]
-        copyto!(b.work.delS, b.Rd)
-        LinearAlgebra.mul!(
-            vec(b.work.delS),
-            coefficients,
-            view(solver.dely, columns),
-            -one(T),
-            one(T),
-        )
-        _symmetrize!(b.work.delS)
-        for q in 1:b.n, p in 1:q
-            offset += 1
-            value = ws.rhs[offset]/(p == q ? one(T) : sqrt(T(2)))
-            b.buf[p, q] = b.buf[q, p] = value
-        end
-        if ws.psd_cone_hessian[i]
-            copyto!(b.work.delX, b.buf)
-            LinearAlgebra.mul!(b.buf2, b.work.dir.Gi, b.buf)
-            LinearAlgebra.mul!(b.work.dir.M, b.buf2, b.work.dir.Gi')
-        else
-            copyto!(b.work.dir.M, b.buf)
-            LinearAlgebra.mul!(b.buf2, b.work.dir.G, b.buf)
-            LinearAlgebra.mul!(b.work.delX, b.buf2, b.work.dir.G')
-        end
-        _symmetrize!(b.work.delX)
-        LinearAlgebra.mul!(b.buf2, b.work.delS, b.work.dir.G)
-        LinearAlgebra.mul!(b.work.dir.tmp, b.work.dir.G', b.buf2)
+    solve!(ws.system, solver.opt)
+    solver.dely .= view(rhs, 1:m)
+    eq.delta_eta .= view(rhs, m .+ eachindex(eq.delta_eta))
+    for (i, (cone, b)) in enumerate(zip(ws.psd, solver.blocks))
+        _recover!(cone, b, i, solver, rhs)
     end
-    for (block_index, b) in enumerate(ws.soc)
-        if ws.soc_cone_hessian[block_index]
-            copyto!(b.delX, view(ws.rhs, (offset+1):(offset+length(b.X))))
-        else
-            LinearAlgebra.mul!(
-                b.delX,
-                b.G,
-                view(ws.rhs, (offset+1):(offset+length(b.X))),
-            )
-        end
-        copyto!(b.delS, b.Rd)
-        LinearAlgebra.mul!(b.delS, b.A, view(solver.dely, b.columns), -1, true)
-        offset += length(b.X)
+    for (i, (cone, b)) in enumerate(zip(ws.soc, solver.soc))
+        _recover!(cone, b, i, solver, rhs)
     end
-    LRO.jprod!(solver.workspace, solver.dely, solver.delz, LRO.ScalarIndex)
+    LRO.jprod!(
+        solver.workspace,
+        solver.dely,
+        solver.delz,
+        LRO.NonnegativesIndex,
+    )
     solver.delz .+= solver.Rd_lin
     for k in 1:solver.n_scalar
-        solver.delx[k] = sqrt(solver.x[k]*solver.zinv[k])*ws.rhs[offset+k]
+        solver.delx[k] =
+            sqrt(solver.x[k] * solver.zinv[k]) * rhs[ws.scalar_offset+k]
     end
     return
-end
-
-function additional_residuals!(ws::RootKKTWorkspace, solver)
-    additional_residuals!(ws.equality, solver)
-    for b in ws.soc
-        for (k, j) in enumerate(b.columns)
-            solver.Rp[j] -= LinearAlgebra.dot(view(b.A, :, k), b.X)
-        end
-        b.Rd .= b.constant .- b.S
-        LinearAlgebra.mul!(b.Rd, b.A, view(solver.y, b.columns), -1, true)
-    end
-    return
-end
-function additional_step!(ws::RootKKTWorkspace, alpha, beta)
-    additional_step!(ws.equality, alpha, beta)
-    for b in ws.soc
-        @. b.X += alpha*b.delX
-        @. b.S += beta*b.delS
-    end
-    return
-end
-function additional_objective(ws::RootKKTWorkspace{T}) where {T}
-    return additional_objective(ws.equality)+sum(
-        b -> LinearAlgebra.dot(b.constant, b.X),
-        ws.soc;
-        init = zero(T),
-    )
-end
-function additional_infeasibility(ws::RootKKTWorkspace)
-    residual = additional_infeasibility(ws.equality)
-    for b in ws.soc
-        residual = max(residual, LinearAlgebra.norm(b.Rd, Inf))
-    end
-    return residual
-end
-function initialize_constraints!(ws::RootKKTWorkspace{T}, solver) where {T}
-    initialize_constraints!(ws.equality, solver)
-    if isnothing(ws.linear_solver)
-        _initialize_root_kkt!(ws, solver)
-    end
-    scale =
-        if solver.initial_point isa ScaledIdentity &&
-           !isnothing(solver.initial_point.scale)
-            T(solver.initial_point.scale)
-        else
-            one(T)
-        end
-    for b in ws.soc
-        fill!(b.X, zero(T))
-        fill!(b.S, zero(T))
-        b.X[1] = b.S[1] = scale
-    end
-    return
-end
-additional_barrier_degree(ws::RootKKTWorkspace) = length(ws.soc)
-function additional_complementarity(ws::RootKKTWorkspace{T}) where {T}
-    return sum(b -> LinearAlgebra.dot(b.X, b.S), ws.soc; init = zero(T))
-end
-function additional_affine_complementarity(ws::RootKKTWorkspace, alpha, beta)
-    result = zero(eltype(ws.rhs))
-    for b in ws.soc
-        result +=
-            LinearAlgebra.dot(b.X, b.S)+beta*LinearAlgebra.dot(b.X, b.delS)+alpha*LinearAlgebra.dot(
-                b.delX,
-                b.S,
-            )+alpha*beta*LinearAlgebra.dot(b.delX, b.delS)
-    end
-    return result
-end
-function prepare_additional_cones!(ws::RootKKTWorkspace, solver)
-    return all(prepare_soc!, ws.soc)
-end
-function additional_correction!(ws::RootKKTWorkspace)
-    for b in ws.soc
-        soc_correction!(b)
-    end
-    return
-end
-function additional_step_lengths(ws::RootKKTWorkspace, alpha, beta, tau)
-    for b in ws.soc
-        alpha = min(alpha, tau*_soc_max_step(b.X, b.delX))
-        beta = min(beta, tau*_soc_max_step(b.S, b.delS))
-    end
-    return alpha, beta
-end
-equality_block(ws::RootKKTWorkspace) = ws.equality
-equality_block(ws::AugmentedKKTWorkspace) = ws
-
-factorization_succeeded(::MadNLP.AbstractLinearSolver) = true
-function factorization_succeeded(solver::MadNLP.UmfpackSolver)
-    return SparseArrays.UMFPACK.issuccess(solver.inner)
-end
-function factorization_succeeded(solver::MadNLP.LDLSolver)
-    return MadNLP.LDLF.factorized(solver.inner) && all(isfinite, solver.inner.d)
-end
-
-function root_linear_solver(constructor, matrix, npositive; parameters...)
-    options = MadNLP.default_options(constructor)
-    for (key, value) in parameters
-        setproperty!(options, key, value)
-    end
-    return constructor(matrix; opt = options)
-end
-factorization_succeeded(solver::MadNLP.MumpsSolver) = !solver.is_singular
-
-const RootKKTSolver =
-    MadSDPSolver{T,M,W,B,A,AS,I,SW} where {T,M,W,B,A,AS,I,SW<:RootKKTWorkspace}
-
-# Root KKT already stores each PSD map on its active variable columns.
-# Use those maps for residuals and slacks, without legacy Jacobian caches.
-function update_residuals!(solver::RootKKTSolver)
-    ws = solver.schur
-    copyto!(solver.Rp, solver.model.b)
-    for (i, b) in enumerate(solver.blocks)
-        columns, A = ws.entries[i]
-        for (k, j) in enumerate(columns)
-            solver.Rp[j] -= LinearAlgebra.dot(view(A, :, k), vec(b.X))
-        end
-        _copy_to_dense!(b.Rd, solver.workspace.model.C[i])
-        b.Rd .-= b.S
-        LinearAlgebra.mul!(vec(b.Rd), A, view(solver.y, columns), -1, true)
-        solver.rd_nonzero[i] =
-            LinearAlgebra.norm(b.Rd, Inf) >
-            100eps(eltype(solver.y))*max(1, solver.cnorm[i])
-    end
-    if solver.n_scalar > 0
-        data = solver.workspace.model
-        LRO.jtprod!(solver.workspace, solver.x, solver.work_m, LRO.ScalarIndex)
-        solver.Rp .+= solver.work_m
-        LRO.jprod!(solver.workspace, solver.y, solver.Rd_lin, LRO.ScalarIndex)
-        solver.Rd_lin .= data.d_lin .- solver.z .+ solver.Rd_lin
-    end
-    additional_residuals!(ws, solver)
-    return
-end
-
-function _set_dual_slacks!(solver, ws::RootKKTWorkspace)
-    if isnothing(ws.linear_solver)
-        _initialize_root_kkt!(ws, solver)
-    end
-    for (i, b) in enumerate(solver.blocks)
-        columns, A = ws.entries[i]
-        _copy_to_dense!(b.S, solver.workspace.model.C[i])
-        LinearAlgebra.mul!(vec(b.S), A, view(solver.y, columns), -1, true)
-        _symmetrize!(b.S)
-    end
-    if solver.n_scalar > 0
-        LRO.cons!(solver.workspace, solver.y, solver.z, LRO.ScalarIndex)
-    end
-    return
-end
-
-function root_linear_residual!(ws, solver, direction)
-    copyto!(ws.refinement, ws.saved_rhs)
-    LinearAlgebra.mul!(
-        ws.refinement,
-        LinearAlgebra.Symmetric(ws.matrix, :L),
-        direction,
-        -1,
-        true,
-    )
-    for i in 1:ws.cone_offset
-        ws.refinement[i] +=
-            (i <= solver.m ? 1 : -1)*ws.regularization*direction[i]
-    end
-    return maximum(abs(ws.refinement[i]/ws.scale[i]) for i in eachindex(ws.rhs))
-end
-
-needs_normal_equations(::RootKKTWorkspace) = false
-
-function refine_root_direction!(
-    ws::RootKKTWorkspace{T},
-    solver,
-    linear_solver,
-) where {T}
-    MadNLP.solve_linear_system!(linear_solver, ws.rhs)
-    residual = root_linear_residual!(ws, solver, ws.rhs)
-    rhs_norm =
-        maximum(abs(ws.saved_rhs[i]/ws.scale[i]) for i in eachindex(ws.rhs))
-    tolerance = max(T(10)*eps(T), solver.opt.tol*T(1e-3))*max(one(T), rhs_norm)
-    for iteration in 1:5
-        if residual <= tolerance
-            break
-        end
-        MadNLP.solve_linear_system!(linear_solver, ws.refinement)
-        ws.trial .= ws.rhs .+ ws.refinement
-        next_residual = root_linear_residual!(ws, solver, ws.trial)
-        if next_residual >= residual
-            break
-        end
-        copyto!(ws.rhs, ws.trial)
-        stagnated = next_residual >= residual/2
-        residual = next_residual
-        if stagnated
-            break
-        end
-    end
-    return residual, tolerance
 end
 
 # NT coordinates already have X = S = Diagonal(D). Reuse the scaled
-# direction from the root solve instead of factoring X and solving with Lx.
+# directions of the solve instead of factoring X and solving with Lx.
 prepare_step!(::EigenStep, ::SDPBlock, ::RootKKTWorkspace) = true
 function _nt_step_bound!(workspace, direction, D, tau)
     matrix = workspace.eigen.scratch
     for j in axes(matrix, 2), i in axes(matrix, 1)
-        matrix[i, j] = direction[i, j]/sqrt(D[i]*D[j])
+        matrix[i, j] = direction[i, j] / sqrt(D[i] * D[j])
     end
     lambda = LRO.eigmin!(workspace.eigen, matrix)
-    return lambda >= 0 ? one(lambda) : min(one(lambda), -tau/lambda)
+    return lambda >= 0 ? one(lambda) : min(one(lambda), -tau / lambda)
 end
-function step_lengths(step::EigenStep, solver::RootKKTSolver)
-    T = eltype(solver.y)
-    alpha = beta = one(T)
-    for b in solver.blocks
-        direction = b.work.dir
-        alpha = min(
-            alpha,
-            _nt_step_bound!(b.work.step, direction.M, direction.D, T(step.τ)),
-        )
-        beta = min(
-            beta,
-            _nt_step_bound!(b.work.step, direction.tmp, direction.D, T(step.τ)),
-        )
-    end
-    if solver.n_scalar > 0
-        alpha = min(alpha, T(step.τ)*_max_scalar_step(solver.x, solver.delx))
-        beta = min(beta, T(step.τ)*_max_scalar_step(solver.z, solver.delz))
-    end
-    return additional_step_lengths(solver.schur, alpha, beta, step.τ)
+function block_step_lengths(
+    s::EigenStep,
+    b::SDPBlock{T},
+    ::RootKKTWorkspace,
+) where {T}
+    dir = b.work.dir
+    return (
+        _nt_step_bound!(b.work.step, dir.M, dir.D, T(s.τ)),
+        _nt_step_bound!(b.work.step, dir.tmp, dir.D, T(s.τ)),
+    )
 end
 
 # svec(H*X*H) as a symmetric operator on the triangular coordinates of X.
 function _set_psd_hessian!(matrix, indices, H)
-    T=eltype(H)
-    row=0
-    for q in axes(H, 2), p in 1:q
-        row+=1
-        column=0
-        for s in axes(H, 2), r in 1:s
-            column+=1
-            if row < column
-                continue
-            end
-            value=H[p, r]*H[q, s]
-            if r != s
-                value=(value+H[p, s]*H[q, r])/sqrt(T(2))
-            end
-            if p != q
-                value*=sqrt(T(2))
-            end
-            matrix.nzval[indices[row, column]]=-value
+    T = eltype(H)
+    entries = _svec_entries(size(H, 1))
+    for (row, (p, q)) in enumerate(entries),
+        (column, (r, s)) in enumerate(entries)
+
+        if row < column
+            continue
         end
+        value = H[p, r] * H[q, s]
+        if r != s
+            value = (value + H[p, s] * H[q, r]) / sqrt(T(2))
+        end
+        if p != q
+            value *= sqrt(T(2))
+        end
+        matrix.nzval[indices[row, column]] = -value
     end
-    return
-end
-
-needs_schur_buffer(::SparseKKT) = false
-needs_jacobian_buffers(::SparseKKT) = false
-function check_schur(::SparseKKT, algorithm::AbstractAlgorithm)
-    return check_schur(RootKKT(), algorithm)
-end
-function schur_workspace(component::SparseKKT, T, n, model)
-    return schur_workspace(
-        RootKKT(;
-            linear_solver = component.linear_solver,
-            cone_hessian = true,
-            component.options...,
-        ),
-        T,
-        n,
-        model,
-    )
-end
-
-function _root_linear_solve!(ws, solver)
-    ws.rhs .*= ws.scale
-    copyto!(ws.saved_rhs, ws.rhs)
-    refine_root_direction!(ws, solver, ws.linear_solver)
-    ws.rhs .*= ws.scale
     return
 end

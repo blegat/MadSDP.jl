@@ -12,6 +12,8 @@ mutable struct MadSDPSolver{T,M,W,B<:SDPBlock{T},A<:AbstractAlgorithm,AS,I,SW}
     initial_point::I
     schur::SW                           # workspace of the Schur solver
     blocks::Vector{B}
+    soc::Vector{SOCBlock{T}}
+    equality::EqualityBlock{T}
     y::Vector{T}                        # native free-variable iterate
     dely::Vector{T}
     Rp::Vector{T}                       # negative Lagrangian gradient
@@ -113,25 +115,20 @@ function MadSDPSolver(
     if isnothing(schur)
         schur = _default_schur(algorithm, direction)
     end
-    data = _workspace_model(model, schur)
+    _check_cones(model, schur)
     workspace = LRO.ModelWorkspace(
-        data === model ? input : data;
+        input;
         dense_condition,
         schur = needs_schur_buffer(schur),
-        jacobian = needs_jacobian_buffers(schur),
+        dense_columns = needs_dense_columns(schur),
     )
-    nblocks = LRO.num_matrices(data)
-    n_scalar = Int(length(data.d_lin))
-    if nblocks == 0 &&
-       n_scalar == 0 &&
-       !LRO.support_cone(typeof(schur), MOI.Zeros)
-        error("MadSDP: model has no cone constraints.")
-    end
-    check_model(algorithm, data)
+    nblocks = LRO.num_matrices(model)
+    n_scalar = length(model.d_lin)
+    check_model(algorithm, model)
     check_schur(schur, algorithm)
     B = typeof(SDPBlock{T}(algorithm, 1))
     blocks = B[
-        SDPBlock{T}(algorithm, LRO.side_dimension(data, LRO.MatrixIndex(i))) for i in 1:nblocks
+        SDPBlock{T}(algorithm, LRO.side_dimension(model, LRO.MatrixIndex(i))) for i in 1:nblocks
     ]
     m = model.meta.nvar
     vec_m() = zeros(T, m)
@@ -145,15 +142,17 @@ function MadSDPSolver(
         zinv,
         [schur_scaling(algorithm, b)[2] for b in blocks],
     )
-    cnorm = T[LinearAlgebra.norm(data.C[i], Inf) for i in 1:nblocks]
+    cnorm = T[LinearAlgebra.norm(model.C[i], Inf) for i in 1:nblocks]
     return MadSDPSolver(
         model,
         workspace,
         algorithm,
         algorithm_state(algorithm, T, m),
         initial_point,
-        schur_workspace(schur, T, m, model),
+        schur_workspace(schur, T, m, workspace),
         blocks,
+        [SOCBlock(model, i) for i in LRO.second_order_indices(model)],
+        EqualityBlock{T}(length(model.d_eq)),
         vec_m(),
         vec_m(),
         vec_m(),
@@ -199,7 +198,10 @@ function _cone_objective(solver::MadSDPSolver{T}) where {T}
     if solver.n_scalar > 0
         s += LinearAlgebra.dot(solver.workspace.model.d_lin, solver.x)
     end
-    return s + additional_objective(solver.schur)
+    for b in solver.soc
+        s += LinearAlgebra.dot(b.constant, b.X)
+    end
+    return s + cone_objective(solver.equality, solver.workspace.model)
 end
 
 function _linear_objective(solver::MadSDPSolver)
@@ -216,9 +218,7 @@ end
 
 # Barrier parameter ν = Σ n_i + n_scalar.
 function _barrier_dim(solver)
-    return total_dim(solver.blocks) +
-           solver.n_scalar +
-           additional_barrier_degree(solver.schur)
+    return total_dim(solver.blocks) + solver.n_scalar + length(solver.soc)
 end
 
 # Σ tr(X_i S_i) + dot(x, z).
@@ -227,7 +227,10 @@ function total_complementarity(solver::MadSDPSolver{T}) where {T}
     if solver.n_scalar > 0
         s += LinearAlgebra.dot(solver.x, solver.z)
     end
-    return s + additional_complementarity(solver.schur)
+    for b in solver.soc
+        s += LinearAlgebra.dot(b.X, b.S)
+    end
+    return s
 end
 
 # `out = C_i - A*_i(y)`, where `LRO.unsafe_jprod` gives `-A*_i(y)`.
@@ -240,14 +243,21 @@ end
 
 # Sets the primal cone slacks `S = C - A*(y)` and `z = d - C_lin' y`.
 function _set_dual_slacks!(solver::MadSDPSolver)
-    return _set_dual_slacks!(solver, solver.schur)
-end
-function _set_dual_slacks!(solver, workspace)
     for (i, b) in enumerate(solver.blocks)
         _slack!(b.S, solver.workspace, solver.y, i)
     end
-    if solver.n_scalar > 0
-        LRO.cons!(solver.workspace, solver.y, solver.z, LRO.ScalarIndex)
+    for (i, b) in enumerate(solver.soc)
+        LRO.cons!(solver.workspace, solver.y, b.S, LRO.SOCIndex(i))
+    end
+    LRO.cons!(solver.workspace, solver.y, solver.z, LRO.NonnegativesIndex)
+    return
+end
+
+# The identity `e = (1, 0, …, 0)` of the Lorentz cones.
+function _soc_identity!(solver::MadSDPSolver{T}, X, scale) where {T}
+    for b in solver.soc
+        fill!(X(b), zero(T))
+        X(b)[1] = scale
     end
     return
 end
@@ -274,6 +284,8 @@ function initial_point!(solver::MadSDPSolver{T}, p::ScaledIdentity) where {T}
         copyto!(b.X, β * LinearAlgebra.I)
         copyto!(b.S, β * LinearAlgebra.I)
     end
+    _soc_identity!(solver, b -> b.X, β)
+    _soc_identity!(solver, b -> b.S, β)
     fill!(solver.y, zero(T))
     fill!(solver.x, β)
     fill!(solver.z, β)
@@ -290,6 +302,7 @@ function initial_point!(solver::MadSDPSolver{T}, p::InitialPoint) where {T}
     else
         copyto!(solver.x, p.x)
     end
+    _soc_identity!(solver, b -> b.X, one(T))
     _set_dual_slacks!(solver)
     return
 end
@@ -305,6 +318,7 @@ function initial_point!(solver::MadSDPSolver{T}, p::DualShift) where {T}
         copyto!(b.X, LinearAlgebra.I)
     end
     fill!(solver.x, one(T))
+    _soc_identity!(solver, b -> b.X, one(T))
     ρ = zero(T)
     while ρ <= p.max_shift
         fill!(solver.y, -ρ)
@@ -328,7 +342,7 @@ end
 
 function initialize!(solver::MadSDPSolver)
     initial_point!(solver, solver.initial_point)
-    initialize_constraints!(solver.schur, solver)
+    fill!(solver.equality.eta, 0)
     solver.iter = 0
     solver.status = MadNLP.REGULAR
     solver.start_time = time()
@@ -368,10 +382,14 @@ function _update_infeasibilities!(solver::MadSDPSolver{T}) where {T}
     for b in solver.blocks
         Rd_norm = max(Rd_norm, LinearAlgebra.norm(b.Rd, Inf))
     end
+    for b in solver.soc
+        Rd_norm = max(Rd_norm, LinearAlgebra.norm(b.Rd, Inf))
+    end
     if solver.n_scalar > 0
         Rd_norm = max(Rd_norm, LinearAlgebra.norm(solver.Rd_lin, Inf))
     end
-    solver.inf_pr = max(Rd_norm, additional_infeasibility(solver.schur))
+    solver.inf_pr =
+        max(Rd_norm, LinearAlgebra.norm(solver.equality.residual, Inf))
     return
 end
 
@@ -458,9 +476,7 @@ function MadSDPSolver(model::LRO.DualModel; options...)
     return MadSDPSolver(parent; options...)
 end
 
-# The barrier uses the inequality block. The KKT workspace owns equality
-# multipliers.
-function _workspace_model(model::LRO.Model, schur)
+function _check_cones(model::LRO.Model, schur)
     if !iszero(LRO.num_second_order_cones(model)) &&
        !LRO.support_cone(typeof(schur), MOI.SecondOrderCone)
         throw(
@@ -469,23 +485,13 @@ function _workspace_model(model::LRO.Model, schur)
             ),
         )
     end
-    if isempty(model.d_eq)
-        return model
+    if !isempty(model.d_eq) && !LRO.support_cone(typeof(schur), MOI.Zeros)
+        throw(ArgumentError("$(typeof(schur)) does not support equalities."))
     end
-    if !LRO.support_cone(typeof(schur), MOI.Zeros)
-        throw(
-            ArgumentError(
-                "The selected KKT component does not support scalar equalities.",
-            ),
-        )
+    if iszero(LRO.num_matrices(model)) &&
+       iszero(LRO.num_scalars(model)) &&
+       iszero(LRO.num_second_order_cones(model))
+        error("MadSDP: model has no cone constraints.")
     end
-    return LRO.Model(
-        model.C,
-        model.A,
-        model.b,
-        model.d_lin,
-        model.C_lin,
-        model.msizes;
-        objective_constant = model.objective_constant,
-    )
+    return
 end

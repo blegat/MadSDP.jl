@@ -62,7 +62,10 @@ end
     )
     optimizer=MadSDP.Optimizer()
     MOI.copy_to(optimizer, source)
-    solver=MadSDP.MadSDPSolver(optimizer.model; schur = MadSDP.SparseKKT())
+    solver=MadSDP.MadSDPSolver(
+        optimizer.model;
+        schur = MadSDP.RootKKT(cone_hessian = true),
+    )
     MadSDP.initialize!(solver)
     solver.y[1]=1e6+1e-4
     MadSDP.update_residuals!(solver)

@@ -8,11 +8,15 @@ import MathOptInterface as MOI
 
 @testset "Root KKT linear solver modules" begin
     for schur in (
-        MadSDP.RootKKT(MadNLP.UmfpackSolver),
-        MadSDP.RootKKT(MadNLP.MumpsSolver),
-        MadSDP.RootKKT(MadNLP.LDLSolver),
-        MadSDP.SparseKKT(),
-        MadSDP.SparseKKT(linear_solver = MadNLP.UmfpackSolver),
+        MadSDP.RootKKT(),
+        MadSDP.RootKKT(linear_solver = MadNLP.UmfpackSolver),
+        MadSDP.RootKKT(linear_solver = MadNLP.LDLSolver),
+        MadSDP.RootKKT(cone_hessian = true),
+        MadSDP.RootKKT(mumps_pivtol = 1e-8),
+        MadSDP.RootKKT(
+            linear_solver = MadNLP.UmfpackSolver,
+            cone_hessian = true,
+        ),
     )
         model = JuMP.Model(MadSDP.Optimizer)
         JuMP.set_silent(model)
@@ -38,7 +42,14 @@ import MathOptInterface as MOI
             ),
             Inf,
         ) < 1e-6
-        @test optimizer.solver.inner.schur.linear_solver isa schur.linear_solver
+        @test optimizer.solver.inner.schur.system.linear_solver isa
+              schur.linear_solver
+        for (key, value) in pairs(schur.options)
+            @test getproperty(
+                optimizer.solver.inner.schur.system.linear_solver.opt,
+                key,
+            ) == value
+        end
     end
 end
 @testset "Cone Hessian triangular coordinates" begin
