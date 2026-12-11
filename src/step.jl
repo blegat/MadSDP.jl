@@ -18,11 +18,14 @@ function update_residuals!(solver)
     for (i, b) in enumerate(solver.blocks)
         LRO.add_jtprod!(workspace, b.X, solver.Rp, LRO.MatrixIndex(i))
     end
+    for (i, b) in enumerate(solver.soc)
+        LRO.add_jtprod!(workspace, b.X, solver.Rp, LRO.SOCIndex(i))
+    end
     if solver.n_scalar > 0
-        LRO.jtprod!(workspace, solver.x, solver.work_m, LRO.ScalarIndex)
+        LRO.jtprod!(workspace, solver.x, solver.work_m, LRO.NonnegativesIndex)
         solver.Rp .+= solver.work_m
     end
-    additional_residuals!(solver.schur, solver)
+    update_residuals!(solver.equality, solver)
     for (i, b) in enumerate(solver.blocks)
         _slack!(b.Rd, workspace, solver.y, i)
         b.Rd .-= b.S
@@ -30,8 +33,12 @@ function update_residuals!(solver)
         threshold = 100 * eps(T) * max(one(T), solver.cnorm[i])
         solver.rd_nonzero[i] = LinearAlgebra.norm(b.Rd, Inf) > threshold
     end
+    for (i, b) in enumerate(solver.soc)
+        LRO.cons!(workspace, solver.y, b.Rd, LRO.SOCIndex(i))
+        b.Rd .-= b.S
+    end
     if solver.n_scalar > 0
-        LRO.cons!(workspace, solver.y, solver.Rd_lin, LRO.ScalarIndex)
+        LRO.cons!(workspace, solver.y, solver.Rd_lin, LRO.NonnegativesIndex)
         solver.Rd_lin .-= solver.z
     end
     return
@@ -51,7 +58,7 @@ end
 #   h = R_p + Σ_i A_i(X − μ S⁻¹ + E(R_d) − corr)
 #           + C_lin (x − μ ./ z + (x ./ z) .* R_d_lin − corr_lin)
 # where the corrections are only included if `corrected`.
-function rhs!(h::Vector{T}, solver, μ::T, corrected::Bool) where {T}
+function rhs!(h::AbstractVector{T}, solver, μ::T, corrected::Bool) where {T}
     workspace = solver.workspace
     # `LRO.add_jtprod!` subtracts `A_i(buf)` so we accumulate `-h`.
     @. h = -solver.Rp
@@ -79,7 +86,7 @@ function rhs!(h::Vector{T}, solver, μ::T, corrected::Bool) where {T}
             workspace,
             solver.work_scalar,
             solver.work_m,
-            LRO.ScalarIndex,
+            LRO.NonnegativesIndex,
         )
         h .+= solver.work_m
     end
@@ -110,7 +117,7 @@ function directions!(solver, dely::Vector{T}, μ::T, corrected::Bool) where {T}
         _symmetrize!(b.work.delX)
     end
     if solver.n_scalar > 0
-        LRO.jprod!(workspace, dely, solver.delz, LRO.ScalarIndex)
+        LRO.jprod!(workspace, dely, solver.delz, LRO.NonnegativesIndex)
         @inbounds for k in 1:(solver.n_scalar)
             solver.delz[k] += solver.Rd_lin[k]
             x, zinv = solver.x[k], solver.zinv[k]
@@ -137,7 +144,9 @@ function correction!(solver)
     @inbounds for k in 1:(solver.n_scalar)
         solver.corr_lin[k] = -solver.delx[k] * solver.delz[k] * solver.zinv[k]
     end
-    additional_correction!(solver.schur)
+    for b in solver.soc
+        soc_correction!(b)
+    end
     return
 end
 
@@ -203,26 +212,40 @@ function _eigen_step(workspace::_EigenStepWorkspace{T}, L, Δ, τ) where {T}
     return λ > -sqrt(eps(T)) ? one(T) : min(one(T), -T(τ) / λ)
 end
 
+function block_step_lengths(s::EigenStep, b::SDPBlock, _)
+    return (
+        _eigen_step(b.work.step, b.work.Lx, b.work.delX, s.τ),
+        _eigen_step(b.work.step, b.Ls, b.work.delS, s.τ),
+    )
+end
+
+# Fraction `τ` of the largest steps keeping the scalar and second-order cone
+# iterates in their cones.
+function _vector_step_lengths(solver, α::T, β::T, τ) where {T}
+    α = min(α, T(τ) * _max_scalar_step(solver.x, solver.delx))
+    β = min(β, T(τ) * _max_scalar_step(solver.z, solver.delz))
+    for b in solver.soc
+        α = min(α, T(τ) * _soc_max_step(b.X, b.delX))
+        β = min(β, T(τ) * _soc_max_step(b.S, b.delS))
+    end
+    return α, β
+end
+
 function step_lengths(s::EigenStep, solver)
     T = eltype(solver.y)
     α = β = one(T)
     for b in solver.blocks
-        α = min(α, _eigen_step(b.work.step, b.work.Lx, b.work.delX, s.τ))
-        β = min(β, _eigen_step(b.work.step, b.Ls, b.work.delS, s.τ))
+        α_b, β_b = block_step_lengths(s, b, solver.schur)
+        α, β = min(α, α_b), min(β, β_b)
     end
-    if solver.n_scalar > 0
-        α = min(α, T(s.τ) * _max_scalar_step(solver.x, solver.delx))
-        β = min(β, T(s.τ) * _max_scalar_step(solver.z, solver.delz))
-    end
-    return additional_step_lengths(solver.schur, α, β, s.τ)
+    return _vector_step_lengths(solver, α, β, s.τ)
 end
 
 step_workspace(::CholeskyBacktrack, ::Type, _) = nothing
 
 prepare_step!(::CholeskyBacktrack, ::SDPBlock) = true
 
-function _backtrack(s::CholeskyBacktrack, blocks, X, ΔX, x, dx)
-    T = eltype(x)
+function _backtrack(s::CholeskyBacktrack, ::Type{T}, blocks, X, ΔX) where {T}
     α = one(T)
     for b in blocks
         while !_is_add_mul_posdef(b.buf, X(b), α, ΔX(b))
@@ -235,30 +258,14 @@ function _backtrack(s::CholeskyBacktrack, blocks, X, ΔX, x, dx)
     if !isone(α)
         α *= T(s.boundary)
     end
-    if !isempty(x)
-        α = min(α, T(s.boundary) * _max_scalar_step(x, dx))
-    end
     return α
 end
 
 function step_lengths(s::CholeskyBacktrack, solver)
-    α = _backtrack(
-        s,
-        solver.blocks,
-        b -> b.X,
-        b -> b.work.delX,
-        solver.x,
-        solver.delx,
-    )
-    β = _backtrack(
-        s,
-        solver.blocks,
-        b -> b.S,
-        b -> b.work.delS,
-        solver.z,
-        solver.delz,
-    )
-    return additional_step_lengths(solver.schur, α, β, s.boundary)
+    T = eltype(solver.y)
+    α = _backtrack(s, T, solver.blocks, b -> b.X, b -> b.work.delX)
+    β = _backtrack(s, T, solver.blocks, b -> b.S, b -> b.work.delS)
+    return _vector_step_lengths(solver, α, β, s.boundary)
 end
 
 # Complementarity at the trial point `(X + α ΔX, S + β ΔS)`.
@@ -275,6 +282,11 @@ function affine_complementarity(solver, α::T, β::T) where {T}
             (solver.x[k] + α * solver.delx[k]) *
             (solver.z[k] + β * solver.delz[k])
     end
-    return (s+additional_affine_complementarity(solver.schur, α, β)) /
-           max(_barrier_dim(solver), 1)
+    for b in solver.soc
+        s += LinearAlgebra.dot(b.X, b.S)
+        s += β * LinearAlgebra.dot(b.X, b.delS)
+        s += α * LinearAlgebra.dot(b.delX, b.S)
+        s += α * β * LinearAlgebra.dot(b.delX, b.delS)
+    end
+    return s / max(_barrier_dim(solver), 1)
 end

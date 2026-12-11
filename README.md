@@ -109,7 +109,7 @@ The available components are:
 | `step` | `MadSDP.EigenStep()` | `MadSDP.CholeskyBacktrack()` |
 | `centering` | `MadSDP.Mehrotra()` | `MadSDP.AdaptiveMu()` |
 | `initial_point` | `MadSDP.ScaledIdentity()` for `PrimalDual` | `MadSDP.ScaledIdentity(scale)`, `MadSDP.DualShift()`, `MadSDP.InitialPoint(X, y; x)` |
-| `schur` | `MadSDP.RootKKT()` for `NT()`, `MadSDP.AugmentedKKT()` for `HKM()`, `MadSDP.DenseCholesky()` for `DualCentering` | `MadSDP.SparseKKT()`, `MadSDP.DenseCholesky()`, `MadSDP.MadNLPSchur(linear_solver)`, `MadSDP.QRSchur()` |
+| `schur` | `MadSDP.RootKKT()` for `NT()`, `MadSDP.AugmentedKKT()` for `HKM()`, `MadSDP.DenseCholesky()` for `DualCentering` | `MadSDP.RootKKT(cone_hessian = true)`, `MadSDP.DenseCholesky()`, `MadSDP.MadNLPSchur(linear_solver)`, `MadSDP.QRSchur()` |
 
 The `direction`, `step`, and `centering` options configure the default `PrimalDual` algorithm. If you set `algorithm` explicitly, configure these components in `MadSDP.PrimalDual(; direction, step, centering)` instead.
 
@@ -117,7 +117,7 @@ The `direction`, `step`, and `centering` options configure the default `PrimalDu
 
 `ScaledIdentity()` chooses an initial scale from the problem data. Use `ScaledIdentity(scale)` to choose it explicitly: PSD primal and dual slack blocks start at `scale * I`, nonnegative scalar variables and their dual slacks start at `scale`, and equality multipliers start at zero. The scale must be finite and strictly positive. This controls the starting point, not the scaling of the problem itself.
 
-`RootKKT()`, `AugmentedKKT()`, and `SparseKKT()` solve sparse augmented KKT systems with MadNLP's linear solvers. They keep equality constraints outside the barrier with free multipliers. `RootKKT()` and `SparseKKT()` also handle second-order cones natively with Nesterov–Todd scaling. See [docs/conic_models.md](docs/conic_models.md) for the details.
+`RootKKT()` and `AugmentedKKT()` solve sparse augmented KKT systems with MadNLP's linear solvers, `MadNLP.MumpsSolver` by default, selected with the `linear_solver` keyword. They keep equality constraints outside the barrier with free multipliers. `RootKKT()` also handles second-order cones natively with Nesterov–Todd scaling. `RootKKT(cone_hessian = true)` uses the NT Hessian of a PSD block instead of its square root when it is sparser. See [docs/conic_models.md](docs/conic_models.md) for the details.
 
 `MadNLPSchur()` defaults to `MadNLP.LapackCPUSolver`. Pass a compatible `MadNLP.AbstractLinearSolver` type to select a different factorization backend.
 
@@ -160,8 +160,8 @@ The optimizer uses `Float64` coefficients and supports affine objectives with ei
 Its native constraint types are:
 
  * `MOI.VectorAffineFunction{Float64}` in `MOI.Nonnegatives`
- * `MOI.VectorAffineFunction{Float64}` in `MOI.Zeros`, with `RootKKT()`, `AugmentedKKT()`, or `SparseKKT()`
- * `MOI.VectorAffineFunction{Float64}` in `MOI.SecondOrderCone`, with `RootKKT()` or `SparseKKT()`
+ * `MOI.VectorAffineFunction{Float64}` in `MOI.Zeros`, with `RootKKT()` or `AugmentedKKT()`
+ * `MOI.VectorAffineFunction{Float64}` in `MOI.SecondOrderCone`, with `RootKKT()`
  * `MOI.VectorAffineFunction{Float64}` in `MOI.PositiveSemidefiniteConeTriangle`
 
 The supported constraint types follow the `schur`, `algorithm`, and `direction` options, so set them before adding constraints to let MOI bridge the others.

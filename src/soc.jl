@@ -70,11 +70,10 @@ function _soc_quadratic_matrix!(matrix, w)
     return matrix
 end
 
+# State of one Lorentz cone: multipliers `X`, slacks `S = c - A y` and their
+# NT scaling `G` with `G⁻¹ X = G S = λ`.
 struct SOCBlock{T}
     constant::Vector{T}
-    columns::Vector{Int}
-    A::Matrix{T}
-    weighted_A::Matrix{T}
     X::Vector{T}
     S::Vector{T}
     Rd::Vector{T}
@@ -89,27 +88,20 @@ struct SOCBlock{T}
     work3::Vector{T}
 end
 function SOCBlock(model::LRO.Model{T}, index::LRO.SOCIndex) where {T}
-    cone = LRO.VectorizedConeVector(model.constant, model.dim)
-    rows = Base.to_index(cone, index)
-    J = model.jacobian[rows, :]
-    cols = unique(SparseArrays.findnz(J)[2])
-    A = -Matrix(J[:, cols])
-    n = length(rows)
+    constant =
+        collect(LRO.VectorizedConeVector(model.constant, model.dim)[index])
+    n = length(constant)
     vector() = zeros(T, n)
-    matrix() = zeros(T, n, n)
     return SOCBlock(
-        collect(cone[index]),
-        cols,
-        A,
-        similar(A),
+        constant,
         vector(),
         vector(),
         vector(),
         vector(),
         vector(),
         vector(),
-        matrix(),
-        matrix(),
+        zeros(T, n, n),
+        zeros(T, n, n),
         vector(),
         vector(),
         vector(),
@@ -132,7 +124,6 @@ function prepare_soc!(b::SOCBlock)
     _soc_power!(b.work1, b.work2, true)
     _soc_quadratic_matrix!(b.Gi, b.work1)
     LinearAlgebra.mul!(b.lambda, b.G, b.S)
-    LinearAlgebra.mul!(b.weighted_A, b.G, b.A)
     return true
 end
 function soc_correction!(b::SOCBlock)

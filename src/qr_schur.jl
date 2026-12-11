@@ -166,7 +166,12 @@ function solve_directions!(
         _symmetrize!(b.work.delS)
         offset += b.n * (b.n + 1) ÷ 2
     end
-    LRO.jprod!(solver.workspace, solver.dely, solver.delz, LRO.ScalarIndex)
+    LRO.jprod!(
+        solver.workspace,
+        solver.dely,
+        solver.delz,
+        LRO.NonnegativesIndex,
+    )
     solver.delz .+= solver.Rd_lin
     for k in 1:solver.n_scalar
         solver.delx[k] = sqrt(solver.x[k] / solver.z[k]) * direction[offset+k]

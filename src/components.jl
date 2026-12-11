@@ -313,40 +313,45 @@ MadSDPSolver(model; schur = QRSchur(),
 struct QRSchur <: AbstractSchurSolver end
 
 """
-    AugmentedKKT()
+    AugmentedKKT(; linear_solver = MadNLP.MumpsSolver, options...)
 
-Sparse augmented Newton system using MadNLP's linear solver. Equality rows
-remain in the KKT system and do not contribute to the barrier.
+Normal equations of the PSD and nonnegative cones with the equality rows of
+the model kept explicit, solved with a sparse symmetric indefinite
+factorization by `linear_solver`, a `MadNLP.AbstractLinearSolver`. The
+remaining keywords are options of `linear_solver`.
 """
-struct AugmentedKKT <: AbstractSchurSolver end
+struct AugmentedKKT <: AbstractSchurSolver
+    linear_solver::Type
+    options::NamedTuple
+end
+function AugmentedKKT(; linear_solver = MadNLP.MumpsSolver, options...)
+    return AugmentedKKT(linear_solver, NamedTuple(options))
+end
 
-"Square-root augmented KKT system with NT cone scaling."
+"""
+    RootKKT(;
+        linear_solver = MadNLP.MumpsSolver,
+        cone_hessian = false,
+        options...,
+    )
+
+Sparse KKT system with the NT-scaled square roots of the cones, see
+`root_kkt.jl`, solved with a sparse symmetric indefinite factorization by
+`linear_solver`, a `MadNLP.AbstractLinearSolver`. With `cone_hessian`, each
+PSD block whose NT Hessian `H` has fewer structural nonzeros contributes
+`[0 Aᵀ; A -H⁻¹]` instead, keeping the sparsity of its coefficients `A`. The
+equality rows of the model are kept explicit. The remaining keywords are
+options of `linear_solver`.
+"""
 struct RootKKT <: AbstractSchurSolver
     linear_solver::Type
     cone_hessian::Bool
     options::NamedTuple
 end
 function RootKKT(;
-    linear_solver = MadNLP.UmfpackSolver,
+    linear_solver = MadNLP.MumpsSolver,
     cone_hessian = false,
     options...,
 )
     return RootKKT(linear_solver, cone_hessian, NamedTuple(options))
-end
-RootKKT(linear_solver::Type) = RootKKT(; linear_solver)
-
-"""
-    SparseKKT(;linear_solver=MadNLP.MumpsSolver,options...)
-
-Sparse cone KKT system using MadNLP's linear solver modules. For each cone,
-choose between the cone Hessian and its NT square root by their structural
-nonzero counts. Equalities remain explicit and scalar bounds use slacks.
-Additional keywords configure the selected linear solver.
-"""
-struct SparseKKT <: AbstractSchurSolver
-    linear_solver::Type
-    options::NamedTuple
-end
-function SparseKKT(; linear_solver = MadNLP.MumpsSolver, options...)
-    return SparseKKT(linear_solver, NamedTuple(options))
 end
