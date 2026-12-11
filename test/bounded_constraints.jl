@@ -54,7 +54,7 @@ end
     @test !LRO.support_cone(MadSDP.DenseCholesky, S)
     for (attribute, value, native) in (
         ("direction", MadSDP.HKM(), true),
-        ("schur", MadSDP.SparseKKT(), true),
+        ("schur", MadSDP.RootKKT(cone_hessian = true), true),
         ("schur", MadSDP.DenseCholesky(), false),
         ("algorithm", MadSDP.DualCentering(), false),
     )
@@ -121,7 +121,7 @@ end
         @test JuMP.value(x) ≈ 2 atol=1e-5
         @test JuMP.objective_value(m) ≈ 3 atol=1e-5
         @test JuMP.dual(c) ≈ 0.5 atol=1e-5
-        @test length(MadSDP.equality_block(opt.solver.inner.schur).eta) == 1
+        @test length(opt.solver.inner.equality.eta) == 1
         @test opt.solver.inner.n_scalar == 0
         @test norm(
             NLPModels.grad(opt.model, opt.solver.stats.solution) +

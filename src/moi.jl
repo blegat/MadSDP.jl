@@ -64,15 +64,12 @@ function LRO.support_cone(::Type{Solver}, S)
     return LRO.support_cone(typeof(_default_schur(nothing, NT())), S)
 end
 function LRO.support_cone(
-    ::Type{<:Union{RootKKT,AugmentedKKT,SparseKKT}},
+    ::Type{<:Union{RootKKT,AugmentedKKT}},
     ::Type{MOI.Zeros},
 )
     return true
 end
-function LRO.support_cone(
-    ::Type{<:Union{RootKKT,SparseKKT}},
-    ::Type{MOI.SecondOrderCone},
-)
+function LRO.support_cone(::Type{RootKKT}, ::Type{MOI.SecondOrderCone})
     return true
 end
 LRO.support_cone(::Type{<:DualCentering}, ::Type{MOI.Nonnegatives}) = false
@@ -141,20 +138,12 @@ end
 
 function _constraint_multipliers!(s::Solver{T}) where {T}
     multipliers = LRO.VectorizedConeVector(s.stats.multipliers, s.model.dim)
-    ws = s.inner.schur
     scalar = multipliers[LRO.ScalarIndex]
-    if ws isa Union{AugmentedKKTWorkspace,RootKKTWorkspace}
-        eq = equality_block(ws)
-        fill!(scalar, zero(T))
-        scalar[eachindex(s.model.d_lin)] .= .-s.inner.x
-        scalar[eq.equalities] .= eq.eta
-    else
-        scalar .= .-s.inner.x
-    end
-    if ws isa RootKKTWorkspace
-        for (i, block) in enumerate(ws.soc)
-            multipliers[LRO.SOCIndex(i)] .= .-block.X
-        end
+    n = length(s.inner.x)
+    scalar[1:n] .= .-s.inner.x
+    scalar[(n+1):end] .= s.inner.equality.eta
+    for (i, block) in enumerate(s.inner.soc)
+        multipliers[LRO.SOCIndex(i)] .= .-block.X
     end
     for idx in LRO.matrix_indices(s.model)
         multipliers[idx] .= .-s.inner.blocks[idx.value].X

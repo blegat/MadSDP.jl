@@ -19,7 +19,16 @@ function initialize_centering!(solver, c::AdaptiveMu)
     return
 end
 
-function initialize_algorithm!(solver, a::PrimalDual)
+function initialize_algorithm!(solver::MadSDPSolver{T}, a::PrimalDual) where {T}
+    # The iterates may be infeasible so the scalar slacks of a given initial
+    # point are moved inside their cone as MadNLP does with its bounds.
+    MadNLP.initialize_variables!(
+        solver.z,
+        LRO.FillArrays.Fill(zero(T), solver.n_scalar),
+        LRO.FillArrays.Fill(T(Inf), solver.n_scalar),
+        T(0.01),
+        T(0.01),
+    )
     update_residuals!(solver)
     initialize_centering!(solver, a.centering)
     return
@@ -38,7 +47,7 @@ function _prepare!(solver::MadSDPSolver{T}, a::PrimalDual) where {T}
         prepare_step!(a.step, b, solver.schur) || return false
     end
     solver.zinv .= inv.(solver.z)
-    return prepare_additional_cones!(solver.schur, solver)
+    return all(prepare_soc!, solver.soc)
 end
 
 # Solves the Schur system targeting `μ S⁻¹` and computes the directions.
@@ -75,7 +84,11 @@ function _take_step!(solver::MadSDPSolver{T}, α::T, β::T) where {T}
         @. solver.x += α * solver.delx
         @. solver.z += β * solver.delz
     end
-    additional_step!(solver.schur, α, β)
+    for b in solver.soc
+        @. b.X += α * b.delX
+        @. b.S += β * b.delS
+    end
+    @. solver.equality.eta += α * solver.equality.delta_eta
     solver.iter += 1
     update_residuals!(solver)
     return

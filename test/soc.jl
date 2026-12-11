@@ -175,7 +175,7 @@ end
         @test LRO.num_second_order_cones(o.model) == 0
         @test LRO.num_matrices(o.model) == 1 + Int(psd)
         @test length(o.solver.inner.blocks) == 1 + Int(psd)
-        @test length(o.solver.inner.schur.eta) == 1
+        @test length(o.solver.inner.equality.eta) == 1
         @test o.solver.inner.n_scalar == 0
         @test norm(
             NLPModels.grad(o.model, o.solver.stats.solution)+NLPModels.jtprod(
@@ -204,11 +204,11 @@ end
         [3],
     )
     F = MOI.VectorAffineFunction{Float64}
-    for schur in (MadSDP.RootKKT(), MadSDP.SparseKKT())
+    for schur in (MadSDP.RootKKT(), MadSDP.RootKKT(cone_hessian = true))
         opt = MadSDP.Optimizer()
         MOI.set(opt, MOI.RawOptimizerAttribute("schur"), schur)
         @test MOI.supports_constraint(opt, F, MOI.SecondOrderCone)
-        @test length(MadSDP.MadSDPSolver(model; schur).schur.soc) == 1
+        @test length(MadSDP.MadSDPSolver(model; schur).soc) == 1
     end
     for options in (
         (; schur = MadSDP.DenseCholesky()),

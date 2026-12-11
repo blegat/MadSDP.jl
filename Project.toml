@@ -27,4 +27,4 @@ SparseArrays = "1.10"
 julia = "1.10"
 
 [sources]
-LowRankOpt = {url = "https://github.com/blegat/LowRankOpt.jl", rev = "bl/native-workspaces"}
+LowRankOpt = {url = "https://github.com/blegat/LowRankOpt.jl", rev = "bl/scalar-cone-indices"}
