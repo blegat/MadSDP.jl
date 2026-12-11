@@ -11,4 +11,5 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [sources]
 LowRankOpt = {url = "https://github.com/blegat/LowRankOpt.jl", rev = "bl/scalar-cone-indices"}
+MadNLP = {url = "https://github.com/MadNLP/MadNLP.jl", rev = "master", subdir = "MadNLP"}
 MadSDP = {path = ".."}
