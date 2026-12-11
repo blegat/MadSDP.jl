@@ -11,35 +11,28 @@
 # R_p[j] = b_j − Σ_i ⟨A_{i,j}, X_i⟩ − (C_lin x)_j ;
 # R_d[i] = C_i − S_i − A^*(y)_i  ;   R_d_lin = d_lin − z − C_lin' y.
 function update_residuals!(solver)
-    model = solver.model
-    inner = _inner(model)
+    workspace = solver.workspace
     T = eltype(solver.Rp)
-    # `LRO.add_jtprod!` subtracts `A(X)` from `Rp = b`.
-    copyto!(solver.Rp, inner.b)
+    # Stationarity: -∇f + J'X, where NLPModels multipliers are -X.
+    copyto!(solver.Rp, solver.model.b)
     for (i, b) in enumerate(solver.blocks)
-        LRO.add_jtprod!(model, b.X, solver.Rp, LRO.MatrixIndex(i))
+        LRO.add_jtprod!(workspace, b.X, solver.Rp, LRO.MatrixIndex(i))
     end
     if solver.n_scalar > 0
-        LinearAlgebra.mul!(solver.work_m, inner.C_lin, solver.x)
-        solver.Rp .-= solver.work_m
+        LRO.jtprod!(workspace, solver.x, solver.work_m, LRO.ScalarIndex)
+        solver.Rp .+= solver.work_m
     end
-    # Matrix primal residual.
+    additional_residuals!(solver.schur, solver)
     for (i, b) in enumerate(solver.blocks)
-        J_y = LRO.unsafe_jprod(model, solver.y, LRO.MatrixIndex(i))
-        _copy_to_dense!(b.Rd, inner.C[i])
+        _slack!(b.Rd, workspace, solver.y, i)
         b.Rd .-= b.S
-        _axpy_sparse_dense!(b.Rd, one(T), J_y)
-        # A primal residual at the roundoff level is dropped so that the
-        # directions do not need to apply `E` to it.
+        # Drop a primal residual at roundoff when applying the scaling map.
         threshold = 100 * eps(T) * max(one(T), solver.cnorm[i])
         solver.rd_nonzero[i] = LinearAlgebra.norm(b.Rd, Inf) > threshold
     end
-    # Scalar primal residual.
     if solver.n_scalar > 0
-        LinearAlgebra.mul!(solver.Rd_lin, inner.C_lin', solver.y)
-        @inbounds for k in 1:(solver.n_scalar)
-            solver.Rd_lin[k] = inner.d_lin[k] - solver.z[k] - solver.Rd_lin[k]
-        end
+        LRO.cons!(workspace, solver.y, solver.Rd_lin, LRO.ScalarIndex)
+        solver.Rd_lin .-= solver.z
     end
     return
 end
@@ -59,7 +52,7 @@ end
 #           + C_lin (x − μ ./ z + (x ./ z) .* R_d_lin − corr_lin)
 # where the corrections are only included if `corrected`.
 function rhs!(h::Vector{T}, solver, μ::T, corrected::Bool) where {T}
-    model = solver.model
+    workspace = solver.workspace
     # `LRO.add_jtprod!` subtracts `A_i(buf)` so we accumulate `-h`.
     @. h = -solver.Rp
     for (i, b) in enumerate(solver.blocks)
@@ -71,7 +64,7 @@ function rhs!(h::Vector{T}, solver, μ::T, corrected::Bool) where {T}
         if corrected
             b.buf .-= b.work.corr
         end
-        LRO.add_jtprod!(model, b.buf, h, LRO.MatrixIndex(i))
+        LRO.add_jtprod!(workspace, b.buf, h, LRO.MatrixIndex(i))
     end
     if solver.n_scalar > 0
         @inbounds for k in 1:(solver.n_scalar)
@@ -82,13 +75,13 @@ function rhs!(h::Vector{T}, solver, μ::T, corrected::Bool) where {T}
             end
             solver.work_scalar[k] = v
         end
-        LinearAlgebra.mul!(
-            h,
-            _inner(model).C_lin,
+        LRO.jtprod!(
+            workspace,
             solver.work_scalar,
-            -one(T),
-            true,
+            solver.work_m,
+            LRO.ScalarIndex,
         )
+        h .+= solver.work_m
     end
     h .*= -one(T)
     return h
@@ -98,10 +91,10 @@ end
 #   ΔS = R_d − A*(Δy),   ΔX = μ S⁻¹ − X − E(R_d) + E(A*(Δy)) + corr
 #   Δz = R_d_lin − C_lin' Δy,   Δx = μ ./ z − x − (x ./ z) .* Δz + corr_lin
 function directions!(solver, dely::Vector{T}, μ::T, corrected::Bool) where {T}
-    model = solver.model
+    workspace = solver.workspace
     for (i, b) in enumerate(solver.blocks)
         # `LRO.unsafe_jprod` gives `-A*(Δy)`.
-        J_dy = LRO.unsafe_jprod(model, dely, LRO.MatrixIndex(i))
+        J_dy = LRO.unsafe_jprod(workspace, dely, LRO.MatrixIndex(i))
         copyto!(b.work.delS, b.Rd)
         _axpy_sparse_dense!(b.work.delS, one(T), J_dy)
         _symmetrize!(b.work.delS)
@@ -117,9 +110,9 @@ function directions!(solver, dely::Vector{T}, μ::T, corrected::Bool) where {T}
         _symmetrize!(b.work.delX)
     end
     if solver.n_scalar > 0
-        LinearAlgebra.mul!(solver.delz, _inner(model).C_lin', dely)
+        LRO.jprod!(workspace, dely, solver.delz, LRO.ScalarIndex)
         @inbounds for k in 1:(solver.n_scalar)
-            solver.delz[k] = solver.Rd_lin[k] - solver.delz[k]
+            solver.delz[k] += solver.Rd_lin[k]
             x, zinv = solver.x[k], solver.zinv[k]
             solver.delx[k] = μ * zinv - x - x * zinv * solver.delz[k]
             if corrected
@@ -134,11 +127,17 @@ end
 # stored in `delX`, `delS`, `delx` and `delz`.
 function correction!(solver)
     for b in solver.blocks
-        correction!(b.work.corr, b.work.dir, b)
+        correction!(
+            b.work.corr,
+            b.work.dir,
+            b,
+            needs_normal_equations(solver.schur),
+        )
     end
     @inbounds for k in 1:(solver.n_scalar)
         solver.corr_lin[k] = -solver.delx[k] * solver.delz[k] * solver.zinv[k]
     end
+    additional_correction!(solver.schur)
     return
 end
 
@@ -215,7 +214,7 @@ function step_lengths(s::EigenStep, solver)
         α = min(α, T(s.τ) * _max_scalar_step(solver.x, solver.delx))
         β = min(β, T(s.τ) * _max_scalar_step(solver.z, solver.delz))
     end
-    return α, β
+    return additional_step_lengths(solver.schur, α, β, s.τ)
 end
 
 step_workspace(::CholeskyBacktrack, ::Type, _) = nothing
@@ -259,7 +258,7 @@ function step_lengths(s::CholeskyBacktrack, solver)
         solver.z,
         solver.delz,
     )
-    return α, β
+    return additional_step_lengths(solver.schur, α, β, s.boundary)
 end
 
 # Complementarity at the trial point `(X + α ΔX, S + β ΔS)`.
@@ -276,5 +275,6 @@ function affine_complementarity(solver, α::T, β::T) where {T}
             (solver.x[k] + α * solver.delx[k]) *
             (solver.z[k] + β * solver.delz[k])
     end
-    return s / max(_barrier_dim(solver), 1)
+    return (s+additional_affine_complementarity(solver.schur, α, β)) /
+           max(_barrier_dim(solver), 1)
 end

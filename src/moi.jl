@@ -48,6 +48,35 @@ mutable struct Solver{T,M,D} <: SolverCore.AbstractOptimizationSolver
     stats::SolverCore.GenericExecutionStats{T,Vector{T},Vector{T},Any}
 end
 
+function LRO.cone_solver(::Type{Solver}, options)
+    algorithm = get(options, "algorithm", nothing)
+    if algorithm isa DualCentering
+        return typeof(algorithm)
+    end
+    schur = get(options, "schur", nothing)
+    if isnothing(schur)
+        schur = _default_schur(algorithm, get(options, "direction", NT()))
+    end
+    return typeof(schur)
+end
+
+function LRO.support_cone(::Type{Solver}, S)
+    return LRO.support_cone(typeof(_default_schur(nothing, NT())), S)
+end
+function LRO.support_cone(
+    ::Type{<:Union{RootKKT,AugmentedKKT,SparseKKT}},
+    ::Type{MOI.Zeros},
+)
+    return true
+end
+function LRO.support_cone(
+    ::Type{<:Union{RootKKT,SparseKKT}},
+    ::Type{MOI.SecondOrderCone},
+)
+    return true
+end
+LRO.support_cone(::Type{<:DualCentering}, ::Type{MOI.Nonnegatives}) = false
+
 function Solver(
     src::Union{LRO.Model{T},LRO.AbstractDualModel{T}};
     dense_condition = LRO.default_dense_condition(),
@@ -78,14 +107,10 @@ function SolverCore.solve!(
     SolverCore.set_solver_specific!(
         stats,
         :dual_objective,
-        -primal_objective(s.inner),
+        -_cone_objective(s.inner),
     )
     SolverCore.set_solution!(stats, s.inner.y)
-    multipliers = LRO.VectorizedConeVector(stats.multipliers, s.model.dim)
-    multipliers[LRO.ScalarIndex] .= -s.inner.x
-    for (i, block) in enumerate(s.inner.blocks)
-        multipliers[LRO.MatrixIndex(i)] .= -block.X
-    end
+    _constraint_multipliers!(s)
     SolverCore.set_constraint_multipliers!(stats, stats.multipliers)
     SolverCore.set_residuals!(stats, s.inner.inf_pr, s.inner.inf_du)
     SolverCore.set_iter!(stats, s.inner.iter)
@@ -112,4 +137,27 @@ function Optimizer()
     opt = LRO.Optimizer{Float64}()
     MOI.set(opt, MOI.RawOptimizerAttribute("solver"), Solver)
     return opt
+end
+
+function _constraint_multipliers!(s::Solver{T}) where {T}
+    multipliers = LRO.VectorizedConeVector(s.stats.multipliers, s.model.dim)
+    ws = s.inner.schur
+    scalar = multipliers[LRO.ScalarIndex]
+    if ws isa Union{AugmentedKKTWorkspace,RootKKTWorkspace}
+        eq = equality_block(ws)
+        fill!(scalar, zero(T))
+        scalar[eachindex(s.model.d_lin)] .= .-s.inner.x
+        scalar[eq.equalities] .= eq.eta
+    else
+        scalar .= .-s.inner.x
+    end
+    if ws isa RootKKTWorkspace
+        for (i, block) in enumerate(ws.soc)
+            multipliers[LRO.SOCIndex(i)] .= .-block.X
+        end
+    end
+    for idx in LRO.matrix_indices(s.model)
+        multipliers[idx] .= .-s.inner.blocks[idx.value].X
+    end
+    return
 end

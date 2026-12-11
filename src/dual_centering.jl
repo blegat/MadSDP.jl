@@ -94,10 +94,15 @@ function _compute_gradient!(solver::MadSDPSolver{T}) where {T}
     fill!(st.grad_zeta, zero(T))
     # `LRO.add_jtprod!` subtracts `A(S⁻¹)` so we negate the sum afterwards.
     for (i, b) in enumerate(solver.blocks)
-        LRO.add_jtprod!(solver.model, b.Si, st.grad_zeta, LRO.MatrixIndex(i))
+        LRO.add_jtprod!(
+            solver.workspace,
+            b.Si,
+            st.grad_zeta,
+            LRO.MatrixIndex(i),
+        )
     end
     st.grad_zeta .*= -one(T)
-    bvec = _inner(solver.model).b
+    bvec = solver.model.b
     @. st.g = st.grad_zeta - st.t * bvec
     return
 end
@@ -130,7 +135,7 @@ function initialize_algorithm!(
     _newton_direction!(solver) ||
         error("MadSDP: failed to factorize ∇²ζ at y₀.")
     # Now `d = B ∇ζ` since `t = 0`; `Δy = B b`.
-    bvec = _inner(solver.model).b
+    bvec = solver.model.b
     copyto!(st.Δy, bvec)
     schur_solve!(solver.schur, st.Δy)
     bBb = max(LinearAlgebra.dot(bvec, st.Δy), eps(T))
@@ -242,18 +247,18 @@ end
 # Predictor step from `y_k`, at which `d` is the centered direction.
 function _predictor_step!(solver::MadSDPSolver{T}) where {T}
     st = solver.state
-    model = solver.model
+    workspace = solver.workspace
     # ŷ = y + d
     @. st.yhat = solver.y + st.d
     # Δy = t · B · b, with the Schur complement factorized at `y_k`.
-    copyto!(st.Δy, _inner(model).b)
+    copyto!(st.Δy, solver.model.b)
     schur_solve!(solver.schur, st.Δy)
     st.Δy .*= st.t
     for (i, b) in enumerate(solver.blocks)
-        _slack!(b.work.Shat, model, st.yhat, i)
+        _slack!(b.work.Shat, workspace, st.yhat, i)
         fill!(b.work.D, zero(T))
         # `LRO.unsafe_jprod` gives `-A*(Δy)`.
-        J_dy = LRO.unsafe_jprod(model, st.Δy, LRO.MatrixIndex(i))
+        J_dy = LRO.unsafe_jprod(workspace, st.Δy, LRO.MatrixIndex(i))
         _axpy_sparse_dense!(b.work.D, -one(T), J_dy)
         _symmetrize!(b.work.D)
         _proximity_eigvals!(b) || return false
@@ -304,9 +309,10 @@ end
 # relative to the objectives as for `PrimalDual`, is below the tolerance.
 function update_termination!(solver::MadSDPSolver{T}, ::DualCentering) where {T}
     st = solver.state
-    pobj = primal_objective(solver)
-    dobj = dual_objective(solver)
-    solver.obj_val = pobj
+    pobj = _linear_objective(solver)
+    cone_objective = _cone_objective(solver)
+    dobj = -cone_objective
+    solver.obj_val = pobj + solver.model.objective_constant
     update_residuals!(solver)
     _update_infeasibilities!(solver)
     solver.inf_compl =

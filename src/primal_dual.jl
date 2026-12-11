@@ -29,12 +29,16 @@ end
 # factorizations of the blocks and the scalings of the Schur complement.
 function _prepare!(solver::MadSDPSolver{T}, a::PrimalDual) where {T}
     for b in solver.blocks
-        prepare_block!(b) || return false
-        prepare_direction!(b.work.dir, b) || return false
-        prepare_step!(a.step, b) || return false
+        prepare_block!(b, needs_normal_equations(solver.schur)) || return false
+        prepare_direction!(
+            b.work.dir,
+            b,
+            needs_normal_equations(solver.schur),
+        ) || return false
+        prepare_step!(a.step, b, solver.schur) || return false
     end
     solver.zinv .= inv.(solver.z)
-    return true
+    return prepare_additional_cones!(solver.schur, solver)
 end
 
 # Solves the Schur system targeting `μ S⁻¹` and computes the directions.
@@ -71,6 +75,7 @@ function _take_step!(solver::MadSDPSolver{T}, α::T, β::T) where {T}
         @. solver.x += α * solver.delx
         @. solver.z += β * solver.delz
     end
+    additional_step!(solver.schur, α, β)
     solver.iter += 1
     update_residuals!(solver)
     return
@@ -130,16 +135,22 @@ function iterate!(
 end
 
 function update_termination!(solver::MadSDPSolver{T}, ::PrimalDual) where {T}
-    pobj = primal_objective(solver)
-    dobj = dual_objective(solver)
-    solver.obj_val = pobj
+    pobj = _linear_objective(solver)
+    dobj = -_cone_objective(solver)
+    solver.obj_val = pobj + solver.model.objective_constant
     _update_infeasibilities!(solver)
     solver.inf_compl = abs(pobj - dobj) / max(T(1), abs(pobj) + abs(dobj))
     converged =
         max(solver.inf_pr, solver.inf_du, solver.inf_compl) <= solver.opt.tol
     _update_status!(solver, converged)
-    if solver.status == MadNLP.REGULAR && solver.mu < solver.opt.mu_min
+    if solver.status == MadNLP.REGULAR &&
+       _barrier_dim(solver) > 0 &&
+       solver.mu < solver.opt.mu_min
         solver.status = MadNLP.SEARCH_DIRECTION_BECOMES_TOO_SMALL
     end
     return
 end
+
+needs_normal_equations(_) = true
+
+prepare_step!(step, b, workspace) = prepare_step!(step, b)

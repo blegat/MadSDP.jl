@@ -21,7 +21,7 @@ function build_sdp_dual(
     end
     d_lin = SparseVector{T,Int64}(0, Int64[], T[])
     C_lin = SparseMatrixCSC{T,Int64}(m, 0, Int64[1], Int64[], T[])
-    return LRO.DualModel([sparse(C)], Amat, b, d_lin, C_lin, [n])
+    return LRO.Model([sparse(C)], Amat, b, d_lin, C_lin, [n])
 end
 
 function solve_dual(model; kws...)
@@ -37,8 +37,8 @@ end
     model = build_sdp_dual(C, [A1], [1.0])
     s = solve_dual(model; tol = 1e-7, max_iter = 200)
     @test s.status == MadNLP.SOLVE_SUCCEEDED
-    @test isapprox(MadSDP.dual_objective(s), 2.0; atol = 1e-4)
-    @test isapprox(MadSDP.primal_objective(s), 2.0; atol = 1e-4)
+    @test isapprox(MadSDP.dual_objective(s), -2.0; atol = 1e-4)
+    @test isapprox(MadSDP.primal_objective(s), -2.0; atol = 1e-4)
 end
 
 @testset "dual: 2×2 SDP with C ≻ 0 (trace=1)" begin
@@ -48,7 +48,7 @@ end
     model = build_sdp_dual(C, [A1], [1.0])
     s = solve_dual(model; tol = 1e-7, max_iter = 200)
     @test s.status == MadNLP.SOLVE_SUCCEEDED
-    @test isapprox(MadSDP.dual_objective(s), 2.0; atol = 1e-4)
+    @test isapprox(MadSDP.dual_objective(s), -2.0; atol = 1e-4)
 end
 
 function maxcut_model(W)
@@ -69,8 +69,8 @@ end
     model, _ = maxcut_model(W)
     s = solve_dual(model; tol = 1e-6, max_iter = 300)
     @test s.status == MadNLP.SOLVE_SUCCEEDED
-    @test isapprox(MadSDP.dual_objective(s), -4.0; atol = 1e-3)
-    # The dual iterates stay feasible.
+    @test isapprox(MadSDP.dual_objective(s), 4.0; atol = 1e-3)
+    # The native primal iterates stay feasible.
     @test s.inf_pr < 1e-10
 end
 
@@ -84,7 +84,7 @@ end
     model, L = maxcut_model(W)
     s = solve_dual(model; tol = 1e-6, max_iter = 300)
     @test s.status == MadNLP.SOLVE_SUCCEEDED
-    @test isapprox(MadSDP.dual_objective(s), -18.0; atol = 1e-3)
+    @test isapprox(MadSDP.dual_objective(s), 18.0; atol = 1e-3)
     # Same with the dual feasible start of `mc_psd`, the theoretical `A` of
     # (7.11) and the `MadNLPSchur` solver.
     y0 = -(1 .+ vec(sum(abs, L / 4, dims = 1)))
@@ -98,7 +98,7 @@ end
     )
     solve!(s; verbose = false)
     @test s.status == MadNLP.SOLVE_SUCCEEDED
-    @test isapprox(MadSDP.dual_objective(s), -18.0; atol = 1e-3)
+    @test isapprox(MadSDP.dual_objective(s), 18.0; atol = 1e-3)
 end
 
 @testset "dual: infeasible initial point" begin
@@ -127,7 +127,7 @@ end
     A1 = reshape([1.0], 1, 1)
     d_lin = SparseVector{Float64,Int64}(1, Int64[1], Float64[2.0])
     C_lin = SparseMatrixCSC{Float64,Int64}(sparse(Float64[1 0;][:, 1:1]))
-    model = LRO.DualModel(
+    model = LRO.Model(
         [sparse(Cmat)],
         reshape([sparse(A1)], 1, 1),
         [1.0],
@@ -145,5 +145,5 @@ end
     solve!(s; verbose = false)
     @test s.status == MadNLP.SOLVE_SUCCEEDED
     # The SDP value of max-cut on K₄ is 4, with X = (4I - J) / 3.
-    @test isapprox(MadSDP.primal_objective(s), -4.0; atol = 1e-4)
+    @test isapprox(MadSDP.primal_objective(s), 4.0; atol = 1e-4)
 end
