@@ -47,6 +47,16 @@ so blocks may exceed order 32 and may have different orders. Iterates,
 residuals, factors and Newton directions stay on the GPU. The CPU controls
 the iterations and checks scalar convergence and step-length criteria.
 
+MadSDP uses LowRankOpt’s `DenseModelWorkspace` for device storage, constraint
+evaluation and Jacobian products. For local development, develop both
+checkouts in a fresh Julia environment before loading the packages.
+
+```julia
+import Pkg
+Pkg.develop([Pkg.PackageSpec(path = p) for p in (lro_path, madsdp_path)])
+Pkg.add("CUDA")
+```
+
 The GPU QR is dense. For `m` free variables and block orders `nᵢ`, its
 matrix has `sum(nᵢ^2)` rows and `m` columns. The coefficient matrices and
 QR workspace must fit in device memory. The CPU path uses sparse QR when

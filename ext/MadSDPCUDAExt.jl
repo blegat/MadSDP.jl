@@ -5,14 +5,7 @@ import LinearAlgebra as LA
 import LowRankOpt as LRO
 import MadSDP
 
-struct CuModel{M,V}
-    C::Vector{M}
-    # Column j is vec(Aᵢⱼ). Full vectorization preserves Frobenius products.
-    A::Vector{M}
-    b::V
-end
-
-MadSDP._inner(model::CuModel) = model
+MadSDP._inner(model::LRO.DenseModelWorkspace) = model
 MadSDP._host_array(x::CUDA.CuArray) = Array(x)
 MadSDP.default_schur(::Type{CUDA.CuArray}) = MadSDP.QRSchur()
 MadSDP.default_step(::Type{CUDA.CuArray}) = MadSDP.CholeskyBacktrack()
@@ -71,22 +64,16 @@ function MadSDP.solver_storage(
         )
     end
     m = length(input.b)
-    C = [CUDA.CuArray(Matrix(c)) for c in input.C]
-    # LRO stores the derivative of C - A*(y), with a full matrix per block.
-    offsets = input.dim.offsets
-    A = map(eachindex(C)) do i
-        rows = (offsets[i]+1):offsets[i+1]
-        return CUDA.CuArray(Matrix(-input.jacobian[rows, :]))
-    end
-    blocks = [cu_block(T, size(c, 1)) for c in C]
-    rows = sum(length, C)
+    data = LRO.DenseModelWorkspace(input, CUDA.CuArray)
+    blocks = [cu_block(T, size(c, 1)) for c in data.C]
+    rows = sum(length, data.C)
     workspace = CuQRWorkspace(
         CUDA.zeros(T, rows, m),
         CUDA.ones(T, m),
         CUDA.zeros(T, rows),
         nothing,
     )
-    return CuModel(C, A, CUDA.CuArray(input.b)), blocks, workspace
+    return data, blocks, workspace
 end
 
 function MadSDP._symmetrize!(M::CUDA.CuMatrix)
@@ -144,20 +131,19 @@ function MadSDP.correction!(corr, d::CuNTScaling, b::MadSDP.SDPBlock)
     return MadSDP._symmetrize!(corr)
 end
 
-function MadSDP._slack!(out::CUDA.CuMatrix, model::CuModel, y, i)
-    copyto!(out, model.C[i])
-    LA.mul!(vec(out), model.A[i], y, -1, 1)
-    return out
+function MadSDP._slack!(out::CUDA.CuMatrix, model, y, i)
+    return LRO.cons!(model, y, out, LRO.MatrixIndex(i))
 end
 
 function MadSDP.update_residuals!(
-    solver::MadSDP.MadSDPSolver{T,<:CuModel},
+    solver::MadSDP.MadSDPSolver{T,<:LRO.DenseModelWorkspace},
 ) where {T}
     model = solver.model
     copyto!(solver.Rp, model.b)
     for (i, b) in enumerate(solver.blocks)
-        LA.mul!(solver.Rp, model.A[i]', vec(b.X), -1, 1)
-        MadSDP._slack!(b.Rd, model, solver.y, i)
+        idx = LRO.MatrixIndex(i)
+        LRO.add_jtprod!(model, b.X, solver.Rp, idx)
+        LRO.cons!(model, solver.y, b.Rd, idx)
         b.Rd .-= b.S
     end
     return
@@ -170,7 +156,12 @@ function MadSDP.factorize_schur!(ws::CuQRWorkspace, solver::MadSDP.MadSDPSolver)
     offset = 0
     for (i, b) in enumerate(solver.blocks)
         n = b.n
-        A = reshape(solver.model.A[i], n, n, :)
+        A = reshape(
+            LRO.buffer_for_coefficients(solver.model, LRO.MatrixIndex(i)),
+            n,
+            n,
+            :,
+        )
         G = reshape(b.work.dir.G, n, n, 1)
         AG = CUDA.cuBLAS.gemm_strided_batched('N', 'N', one(eltype(A)), A, G)
         scaled =
@@ -227,12 +218,12 @@ function MadSDP.solve_directions!(
         LA.mul!(b.work.delX, b.buf, G')
         MadSDP._symmetrize!(b.work.delX)
         copyto!(b.work.delS, b.Rd)
-        LA.mul!(
-            vec(b.work.delS),
-            solver.model.A[i],
+        LRO.jprod!(
+            solver.model,
             solver.dely,
-            -one(T),
-            one(T),
+            b.work.delS,
+            LRO.MatrixIndex(i),
+            true,
         )
         offset += b.n^2
     end
