@@ -1,8 +1,9 @@
 # Residuals, right-hand sides, search directions and step lengths, generic
 # over the components.
 #
-# Convention for the dual slack:  S_i := C_i - Σ_j y_j A_{i,j}.  We do NOT
-# enforce this exactly across iterations; instead we track the dual residual
+# Convention for the primal cone slack:  S_i := C_i - Σ_j y_j A_{i,j}.  We do
+# NOT enforce this exactly across iterations; instead we track the primal
+# residual
 #     R_d[i]    = C_i - S_i - Σ_j y_j A_{i,j}                       (matrix block)
 #     R_d_lin   = d_lin - z - C_lin' y                              (scalar block)
 # and a step of length 1 eliminates them.
@@ -22,18 +23,18 @@ function update_residuals!(solver)
         LinearAlgebra.mul!(solver.work_m, inner.C_lin, solver.x)
         solver.Rp .-= solver.work_m
     end
-    # Matrix dual residual.
+    # Matrix primal residual.
     for (i, b) in enumerate(solver.blocks)
         J_y = LRO.unsafe_jprod(model, solver.y, LRO.MatrixIndex(i))
         _copy_to_dense!(b.Rd, inner.C[i])
         b.Rd .-= b.S
         _axpy_sparse_dense!(b.Rd, one(T), J_y)
-        # A dual residual at the roundoff level is dropped so that the
+        # A primal residual at the roundoff level is dropped so that the
         # directions do not need to apply `E` to it.
         threshold = 100 * eps(T) * max(one(T), solver.cnorm[i])
         solver.rd_nonzero[i] = LinearAlgebra.norm(b.Rd, Inf) > threshold
     end
-    # Scalar dual residual.
+    # Scalar primal residual.
     if solver.n_scalar > 0
         LinearAlgebra.mul!(solver.Rd_lin, inner.C_lin', solver.y)
         @inbounds for k in 1:(solver.n_scalar)

@@ -11,16 +11,16 @@ mutable struct MadSDPSolver{T,M,B<:SDPBlock{T},A<:AbstractAlgorithm,AS,I,SW}
     initial_point::I
     schur::SW                           # workspace of the Schur solver
     blocks::Vector{B}
-    y::Vector{T}
+    y::Vector{T}                        # native free-variable iterate
     dely::Vector{T}
-    Rp::Vector{T}
+    Rp::Vector{T}                       # negative Lagrangian gradient
     # Scalar (LP) block — possibly empty (n_scalar == 0).
     n_scalar::Int
-    x::Vector{T}                        # primal scalar variables x ≥ 0
-    z::Vector{T}                        # dual scalar variables z ≥ 0
+    x::Vector{T}                        # scalar cone multipliers x ≥ 0
+    z::Vector{T}                        # primal scalar slacks z ≥ 0
     delx::Vector{T}
     delz::Vector{T}
-    Rd_lin::Vector{T}                   # scalar dual residual d_lin - z - C_lin' y
+    Rd_lin::Vector{T}                   # primal residual d_lin - z - C_lin' y
     zinv::Vector{T}                     # 1 ./ z
     corr_lin::Vector{T}                 # Mehrotra second-order correction
     work_scalar::Vector{T}              # scratch buffer of length n_scalar
@@ -212,7 +212,7 @@ function _slack!(out::Matrix{T}, model, y::Vector{T}, i::Integer) where {T}
     return _symmetrize!(out)
 end
 
-# Sets the dual slacks `S = C - A*(y)` and `z = d - C_lin' y`.
+# Sets the primal cone slacks `S = C - A*(y)` and `z = d - C_lin' y`.
 function _set_dual_slacks!(solver::MadSDPSolver)
     for (i, b) in enumerate(solver.blocks)
         _slack!(b.S, solver.model, solver.y, i)
@@ -267,7 +267,7 @@ function initial_point!(solver::MadSDPSolver{T}, p::InitialPoint) where {T}
     return
 end
 
-# Whether the dual slacks are strictly feasible, also factorizing them.
+# Whether the primal cone slacks are strictly feasible, also factorizing them.
 function _dual_interior(solver::MadSDPSolver{T}) where {T}
     all(b -> _cholesky_factor!(b.Ls, b.S), solver.blocks) || return false
     return all(>(zero(T)), solver.z)
@@ -294,7 +294,7 @@ function initial_point!(solver::MadSDPSolver{T}, p::DualShift) where {T}
         ρ = iszero(ρ) ? T(p.initial_shift) : 2ρ
     end
     return error(
-        "MadSDP: could not find a dual interior point `y = -ρ 1` with ρ ≤ $(p.max_shift); " *
+        "MadSDP: could not find a primal interior point `y = -ρ 1` with ρ ≤ $(p.max_shift); " *
         "use `InitialPoint` to give one.",
     )
 end
@@ -331,9 +331,9 @@ end
 
 iterate!(solver::MadSDPSolver) = iterate!(solver, solver.algorithm)
 
-# Relative primal and dual infeasibilities from `Rp`, `Rd` and `Rd_lin`.
+# Relative stationarity and primal infeasibility from `Rp`, `Rd` and `Rd_lin`.
 function _update_infeasibilities!(solver::MadSDPSolver{T}) where {T}
-    solver.inf_pr =
+    solver.inf_du =
         LinearAlgebra.norm(solver.Rp, Inf) /
         max(T(1), LinearAlgebra.norm(_inner(solver.model).b, Inf))
     Rd_norm = zero(T)
@@ -345,7 +345,7 @@ function _update_infeasibilities!(solver::MadSDPSolver{T}) where {T}
         Rd_norm = max(Rd_norm, LinearAlgebra.norm(solver.Rd_lin, Inf))
         cnorm = max(cnorm, LinearAlgebra.norm(_inner(solver.model).d_lin, Inf))
     end
-    solver.inf_du = Rd_norm / max(T(1), cnorm)
+    solver.inf_pr = Rd_norm / max(T(1), cnorm)
     return
 end
 

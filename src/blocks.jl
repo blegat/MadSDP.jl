@@ -1,8 +1,8 @@
 # Per-PSD-block state of the interior-point methods.
 #
 # For block `i` of side dimension `n`:
-#   X, S         primal and dual PSD matrices, central path: X S = μ I
-#   Rd           dual residual  C - S - A*(y)
+#   X, S         PSD multiplier and primal slack, central path: X S = μ I
+#   Rd           primal residual  C - S - A*(y)
 #   Ls           Cholesky factor of S (lower triangle)
 #   Si           S⁻¹
 #   buf, buf2    scratch matrices

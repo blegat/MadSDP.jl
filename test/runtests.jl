@@ -213,7 +213,7 @@ end
         @test solver.status == MadNLP.SOLVE_SUCCEEDED
         @test isapprox(primal_obj(solver), -18.0; atol = 1e-4)
         # The dual iterates stay feasible.
-        @test solver.inf_du < 1e-12
+        @test solver.inf_pr < 1e-12
     end
     @testset "InitialPoint with scalars" begin
         solver = MadSDPSolver(
