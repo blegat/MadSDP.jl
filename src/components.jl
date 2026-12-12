@@ -93,12 +93,19 @@ A subtype `D` implements
 abstract type AbstractDirection end
 
 """
-    NT()
+    NT(; svd = false)
 
-Nesterov-Todd direction: `E(M) = W M W` where `W S W = X`. It needs an SVD
-per PSD block and per iteration to compute `W`.
+Nesterov-Todd direction: `E(M) = W M W` where `W S W = X`. With
+`X = Lx Lxᵀ` and `S = Ls Lsᵀ`, `W` is computed from the singular value
+decomposition of `Lsᵀ Lx` per PSD block and per iteration. By default, it is computed from the
+eigenvalue decomposition of `Lxᵀ S Lx`, which squares the condition number so
+it loses accuracy near the boundary of the cone and fails when the smallest
+singular value falls below about `√eps` times the largest one. With `svd`, it
+is computed directly by LAPACK's `gesdd`, which keeps the accuracy but is
+slower, by about 20% per iteration on max-cut with `n = 1000`.
 """
-struct NT <: AbstractDirection end
+struct NT{SVD} <: AbstractDirection end
+NT(; svd::Bool = false) = NT{svd}()
 
 """
     HKM()
@@ -127,18 +134,22 @@ implements
 abstract type AbstractStepLength end
 
 """
-    EigenStep(τ = 0.95)
+    EigenStep(τ = 0.95; dense_size = 32)
 
 Takes the fraction `τ` of the maximal step keeping `X` and `S` positive
 definite, computed from the smallest eigenvalue of `L⁻¹ ΔX L⁻ᵀ` where
-`X = L Lᵀ`, capped at `1`. The eigenvalue is estimated by
-`LowRankOpt.lanczos_eigmin!` with products by `L⁻¹ ΔX L⁻ᵀ`, without forming
-it.
+`X = L Lᵀ`, capped at `1`. For blocks of size at most `dense_size`, the
+matrix is formed and its eigenvalues are computed densely. For larger blocks,
+the eigenvalue is estimated by `LowRankOpt.lanczos_eigmin!` with products by
+`L⁻¹ ΔX L⁻ᵀ`, without forming it. The dense computation is exact and faster
+for small blocks; the default threshold is well below the size at which
+Lanczos becomes faster on a desktop computer, between 64 and 128.
 """
 struct EigenStep{T} <: AbstractStepLength
     τ::T
+    dense_size::Int
 end
-EigenStep() = EigenStep(0.95)
+EigenStep(τ = 0.95; dense_size::Integer = 32) = EigenStep(τ, Int(dense_size))
 
 """
     CholeskyBacktrack(shrink = 0.8, boundary = 0.95)
