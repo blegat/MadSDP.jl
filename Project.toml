@@ -14,7 +14,14 @@ Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 SolverCore = "ff4d7338-4cf1-434d-91df-b86cb86fb843"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 
+[weakdeps]
+CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
+
+[extensions]
+MadSDPCUDAExt = "CUDA"
+
 [compat]
+CUDA = "6"
 FastLapackInterface = "2"
 LinearAlgebra = "1.10"
 LowRankOpt = "0.3"

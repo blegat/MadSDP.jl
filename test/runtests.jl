@@ -282,3 +282,4 @@ include("qr_schur.jl")
 include("nt_scaling.jl")
 
 include("primal_model.jl")
+include("cuda.jl")

@@ -27,6 +27,31 @@ When working on a problem, try the following and compare solve time, residuals, 
 
 These transformations can be combined, but their benefits depend on the instance and their order. After choosing a formulation, experiment with the algorithmic components below and profile where time is spent.
 
+## CUDA
+
+Load CUDA.jl and select device storage when constructing the solver.
+
+```julia
+import CUDA
+import MadSDP
+solver = MadSDP.MadSDPSolver(model; array_type = CUDA.CuArray)
+MadSDP.solve!(solver)
+X = Array(only(solver.blocks).X)  # retrieve a single PSD multiplier
+```
+
+With JuMP, use `set_attribute(model, "array_type", CUDA.CuArray)`. The CUDA
+backend supports Float64 models with PSD blocks and free variables. It uses
+the existing primal-dual iteration with Nesterov–Todd scaling, Cholesky
+backtracking and QR projection. Each block has its own ordinary cuSOLVER SVD,
+so blocks may exceed order 32 and may have different orders. Iterates,
+residuals, factors and Newton directions stay on the GPU. The CPU controls
+the iterations and checks scalar convergence and step-length criteria.
+
+The GPU QR is dense. For `m` free variables and block orders `nᵢ`, its
+matrix has `sum(nᵢ^2)` rows and `m` columns. The coefficient matrices and
+QR workspace must fit in device memory. The CPU path uses sparse QR when
+`QRSchur()` is selected.
+
 ## Getting help
 
 If you need help, please ask a question on the [JuMP community forum](https://jump.dev/forum).
