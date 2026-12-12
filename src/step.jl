@@ -189,8 +189,18 @@ prepare_step!(::EigenStep, b::SDPBlock) = _cholesky_factor!(b.work.Lx, b.X)
 
 # Fraction `τ` of the largest step keeping `L L' + α Δ` positive definite.
 function _eigen_step(workspace::_EigenStepWorkspace{T}, L, Δ, τ) where {T}
-    A = _CongruenceInverse(L, Δ, workspace.tmp)
-    λ = LRO.lanczos_eigmin!(workspace.eigen, A)
+    λ = if size(L, 1) <= 8
+        matrix = workspace.eigen.scratch
+        copyto!(matrix, Δ)
+        factor = LinearAlgebra.LowerTriangular(L)
+        LinearAlgebra.ldiv!(factor, matrix)
+        LinearAlgebra.rdiv!(matrix, factor')
+        _symmetrize!(matrix)
+        LRO.eigmin!(workspace.eigen, matrix)
+    else
+        A = _CongruenceInverse(L, Δ, workspace.tmp)
+        LRO.lanczos_eigmin!(workspace.eigen, A)
+    end
     return λ > -sqrt(eps(T)) ? one(T) : min(one(T), -T(τ) / λ)
 end
 
