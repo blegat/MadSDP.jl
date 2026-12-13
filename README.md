@@ -42,10 +42,11 @@ X = Array(only(solver.blocks).X)  # retrieve a single PSD multiplier
 With JuMP, use `set_attribute(model, "array_type", CUDA.CuArray)`. The CUDA
 backend supports Float64 models with PSD blocks and free variables. It uses
 the existing primal-dual iteration with Nesterov–Todd scaling, Cholesky
-backtracking and QR projection. Each block has its own ordinary cuSOLVER SVD,
-so blocks may exceed order 32 and may have different orders. Iterates,
-residuals, factors and Newton directions stay on the GPU. The CPU controls
-the iterations and checks scalar convergence and step-length criteria.
+backtracking and, by default, QR projection. Each block has its own
+ordinary cuSOLVER SVD, so blocks may exceed order 32 and may have
+different orders. Iterates, residuals, factors and Newton directions stay
+on the GPU. The CPU controls the iterations and checks scalar convergence
+and step-length criteria.
 
 MadSDP uses LowRankOpt’s `ArrayModelWorkspace` for GPU constraint evaluation
 and Jacobian products. By default it stores dense coefficient columns.
@@ -60,6 +61,22 @@ JuMP.set_attribute(model, "coefficient_type", CUDA.cuSPARSE.CuSparseMatrixCSC)
 The same `coefficient_type` keyword works with `MadSDPSolver`. A CUDA kernel
 forms each scaled column directly from the stored nonzeros. Its cost per
 column grows with the number of nonzeros times the squared block order.
+
+To assemble the dense Schur complement directly from sparse coefficients
+and factor it with cuSOLVER Cholesky, set
+
+```julia
+JuMP.set_attribute(model, "array_type", CUDA.CuArray)
+JuMP.set_attribute(model, "schur", MadSDP.DenseCholesky())
+```
+
+This selects CSC coefficients automatically. The same options work as
+keywords to `MadSDPSolver`. For `m` free variables, the solver stores an
+`m × m` matrix in place of the scaled constraint matrix. Assembly visits
+every pair of nonzeros across constraint columns in each block. This is
+especially useful for theta edge constraints with two entries each.
+Forming the normal equations squares the condition number of the scaled
+constraint matrix. Use `QRSchur()` if this causes accuracy problems.
 
 For local development, develop both checkouts in a fresh Julia environment
 before loading the packages.

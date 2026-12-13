@@ -26,9 +26,11 @@ end
 
 function test_cuda()
     CUDA.allowscalar(false)
-    @testset "Lovász theta beyond order 32" for coefficient_type in (
-        CUDA.CuArray,
-        CUDA.cuSPARSE.CuSparseMatrixCSC,
+    csc = CUDA.cuSPARSE.CuSparseMatrixCSC
+    @testset "Lovász theta beyond order 32" for (schur, coefficient_type) in (
+        (MadSDP.QRSchur(), CUDA.CuArray),
+        (MadSDP.QRSchur(), csc),
+        (MadSDP.DenseCholesky(), csc),
     )
         n = 41
         model = cycle_model(n)
@@ -36,6 +38,7 @@ function test_cuda()
             model;
             array_type = CUDA.CuArray,
             coefficient_type,
+            schur,
             tol = 1e-8,
         )
         MadSDP.solve!(solver; verbose = false)
@@ -43,6 +46,10 @@ function test_cuda()
         block = only(solver.blocks)
         @test LRO.buffer_for_coefficients(solver.model, LRO.MatrixIndex(1)) isa
               coefficient_type
+        if schur isa MadSDP.DenseCholesky
+            @test solver.schur.H isa CUDA.CuMatrix
+            @test size(solver.schur.H) == (n + 1, n + 1)
+        end
         @test block.X isa CUDA.CuMatrix
         @test solver.y isa CUDA.CuVector
         X, S, y = Array(block.X), Array(block.S), Array(solver.y)
@@ -83,6 +90,14 @@ function test_cuda()
             coefficient_type = SparseMatrixCSC,
         )
     end
+    @testset "GPU Cholesky requires sparse coefficients" begin
+        @test_throws ArgumentError MadSDP.MadSDPSolver(
+            cycle_model(5);
+            array_type = CUDA.CuArray,
+            coefficient_type = CUDA.CuArray,
+            schur = MadSDP.DenseCholesky(),
+        )
+    end
     @testset "Rank-deficient QR" begin
         c = spdiagm(ones(2))
         for columns in ([zero(c)], [c, c], [c, c, c, c])
@@ -112,11 +127,16 @@ function test_cuda()
             array_type = CUDA.CuArray,
         )
     end
-    @testset "JuMP with two PSD blocks" for use_sparse in (false, true)
+    @testset "JuMP with two PSD blocks" for (schur, use_sparse) in (
+        (MadSDP.QRSchur(), false),
+        (MadSDP.QRSchur(), true),
+        (MadSDP.DenseCholesky(), true),
+    )
         model = JuMP.Model(MadSDP.Optimizer)
         JuMP.set_silent(model)
         JuMP.set_attribute(model, "array_type", CUDA.CuArray)
-        if use_sparse
+        JuMP.set_attribute(model, "schur", schur)
+        if use_sparse && schur isa MadSDP.QRSchur
             JuMP.set_attribute(
                 model,
                 "coefficient_type",
