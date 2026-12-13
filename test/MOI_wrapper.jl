@@ -15,6 +15,10 @@ function test_components()
         MOI.RawOptimizerAttribute("step"),
         MadSDP.CholeskyBacktrack(),
     )
+    return _test_psd_triangle(model)
+end
+
+function _test_psd_triangle(model)
     config = MOI.Test.Config(
         atol = 1e-3,
         rtol = 1e-3,
@@ -29,6 +33,18 @@ function test_components()
         config;
         include = ["test_conic_PositiveSemidefiniteConeTriangle"],
     )
+    return
+end
+
+# The `"dense_condition"` option of `LowRankOpt.Optimizer` chooses the sparse
+# constraint matrices for which the Schur complement uses dense products.
+function test_dense_condition()
+    for dense in (false, true)
+        model = MOI.instantiate(MadSDP.Optimizer; with_bridge_type = Float64)
+        MOI.set(model, MOI.Silent(), true)
+        MOI.set(model, MOI.RawOptimizerAttribute("dense_condition"), c -> dense)
+        _test_psd_triangle(model)
+    end
     return
 end
 
