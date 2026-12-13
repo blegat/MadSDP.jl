@@ -2,6 +2,7 @@ module MadSDP
 
 using Printf
 using LinearAlgebra
+import FastLapackInterface
 import SparseArrays
 import MadNLP
 import NLPModels

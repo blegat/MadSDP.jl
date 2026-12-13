@@ -7,12 +7,12 @@
 # factors X = Lx Lx' and S = Ls Ls', if  Ls' Lx = U Σ V'  is the SVD, then
 #     G = Lx V Σ^{-1/2},     W = G G',
 # so that G⁻¹ X G⁻ᵀ = Gᵀ S G = Σ.
-# We obtain `V` and `Σ` from the eigendecomposition
-# `(Ls' Lx)' (Ls' Lx) = Lx' S Lx = V Σ² V'` which can be computed with a
-# reusable LAPACK workspace. On the central path, `Lx' S Lx = μ I` so
-# squaring does not deteriorate the conditioning.
+# By default, `V` and `Σ` are obtained from the eigendecomposition
+# `M' M = Lx' S Lx = V Σ² V'`, which squares the condition number of `M` and
+# can lose positive singular values near the cone boundary. With
+# `NT(svd = true)`, the SVD of `M` is computed directly.
 #
-# Reference : Loraine.jl/src/prepare_W.jl.
+# Reference: Loraine.jl/src/prepare_W.jl.
 struct NTWorkspace{T,E}
     W::Matrix{T}
     G::Matrix{T}
@@ -23,10 +23,10 @@ struct NTWorkspace{T,E}
     RNT::Matrix{T}
     tmp::Matrix{T}
     D::Vector{T}
-    eigen::E
+    decomposition::E
 end
 
-function direction_workspace(::NT, ::Type{T}, n) where {T}
+function _nt_workspace(::Type{T}, n, N, decomposition) where {T}
     mat() = zeros(T, n, n)
     return NTWorkspace(
         mat(),
@@ -34,12 +34,42 @@ function direction_workspace(::NT, ::Type{T}, n) where {T}
         mat(),
         mat(),
         mat(),
-        mat(),
+        N,
         mat(),
         mat(),
         zeros(T, n),
-        LRO.EigenWorkspace(mat()),
+        decomposition,
     )
+end
+
+function direction_workspace(::NT{true}, ::Type{T}, n) where {T}
+    svd = FastLapackInterface.SVDsddWs(zeros(T, n, n); job = 'O')
+    return _nt_workspace(T, n, zeros(T, 0, 0), svd)
+end
+
+function direction_workspace(::NT{false}, ::Type{T}, n) where {T}
+    eigen = LRO.EigenWorkspace(zeros(T, n, n))
+    return _nt_workspace(T, n, zeros(T, n, n), eigen)
+end
+
+# Singular values in `ws.D` and right singular vectors, transposed, of `ws.M`.
+# The divide-and-conquer `gesdd` is much faster than `gesvd`. With `job = 'O'`,
+# it overwrites `ws.M` with the left singular vectors, which are not needed.
+function _nt_svd!(ws::NTWorkspace{T,<:FastLapackInterface.SVDsddWs}) where {T}
+    _, singular_values, Vt =
+        LinearAlgebra.LAPACK.gesdd!(ws.decomposition, 'O', ws.M)
+    copyto!(ws.D, singular_values)
+    return Vt
+end
+
+function _nt_svd!(ws::NTWorkspace{T,<:LRO.EigenWorkspace}) where {T}
+    LinearAlgebra.mul!(ws.N, ws.M', ws.M)
+    _symmetrize!(ws.N)
+    λ, V = LRO.eigen!(ws.decomposition, ws.N; vectors = true)
+    @inbounds for k in eachindex(ws.D)
+        ws.D[k] = λ[k] > zero(T) ? sqrt(λ[k]) : zero(T)
+    end
+    return V'
 end
 
 function prepare_direction!(ws::NTWorkspace{T}, b::SDPBlock) where {T}
@@ -48,19 +78,14 @@ function prepare_direction!(ws::NTWorkspace{T}, b::SDPBlock) where {T}
     # M = Ls' * Lx
     copyto!(ws.M, ws.Lx)
     LinearAlgebra.lmul!(LinearAlgebra.LowerTriangular(b.Ls)', ws.M)
-    # N = M' * M = V Σ² V'
-    LinearAlgebra.mul!(ws.N, ws.M', ws.M)
-    _symmetrize!(ws.N)
-    λ, V = LRO.eigen!(ws.eigen, ws.N; vectors = true)
-    @inbounds for k in eachindex(ws.D)
-        λ[k] > zero(T) || return false
-        ws.D[k] = sqrt(λ[k])
+    Vt = _nt_svd!(ws)
+    if any(<=(zero(T)), ws.D)
+        return false
     end
-    # G = Lx V Σ^{-1/2}
-    copyto!(ws.G, V)
+    # G = Lx V Σ⁻¹ᐟ² and Gi = Σ¹ᐟ² V' Lx⁻¹.
+    LinearAlgebra.transpose!(ws.G, Vt)
     LinearAlgebra.lmul!(Lx, ws.G)
-    # Gi = Σ^{1/2} V' Lx⁻¹
-    LinearAlgebra.transpose!(ws.Gi, V)
+    copyto!(ws.Gi, Vt)
     @inbounds for k in axes(ws.G, 2)
         scale = sqrt(ws.D[k])
         for i in axes(ws.G, 1)
