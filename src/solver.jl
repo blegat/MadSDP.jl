@@ -66,6 +66,7 @@ _inner(m::LRO.Model) = m
     MadSDPSolver(
         model::LRO.Model;
         array_type = Array,
+        coefficient_type = nothing,
         algorithm::AbstractAlgorithm = PrimalDual(direction, step, centering),
         direction::AbstractDirection = NT(),
         step::AbstractStepLength = EigenStep(),
@@ -89,6 +90,8 @@ The model may also be given as its `LRO.DualModel` adapter or as an
 
 With CUDA.jl loaded, `array_type = CUDA.CuArray` selects device storage,
 `CholeskyBacktrack()` and dense `QRSchur()` for Float64 PSD models.
+Pass `coefficient_type = CUDA.cuSPARSE.CuSparseMatrixCSC` to keep the
+unscaled coefficient columns sparse on the GPU.
 
 For instance, the algorithm of `mc_psd` [HRVW96] for the max-cut
 relaxation is
@@ -107,6 +110,7 @@ DualCentering())`.
 function MadSDPSolver(
     model::Union{LRO.Model{T},LRO.ModelWorkspace{T}};
     array_type = Array,
+    coefficient_type = nothing,
     direction::AbstractDirection = NT(),
     step::AbstractStepLength = default_step(array_type),
     centering::AbstractCentering = Mehrotra(),
@@ -128,8 +132,14 @@ function MadSDPSolver(
     end
     check_model(algorithm, model)
     check_schur(schur, algorithm)
-    model, blocks, workspace =
-        solver_storage(array_type, model, algorithm, schur, dense_condition)
+    model, blocks, workspace = solver_storage(
+        array_type,
+        model,
+        algorithm,
+        schur,
+        dense_condition,
+        coefficient_type,
+    )
     m = input.meta.nvar
     vec_m() = fill!(similar(_inner(model).b, T, m), zero(T))
     vec_s() = zeros(T, n_scalar)
@@ -187,7 +197,17 @@ end
 default_step(::Type{Array}) = EigenStep()
 default_schur(::Type{Array}) = DenseCholesky()
 
-function solver_storage(::Type{Array}, model, algorithm, schur, dense_condition)
+function solver_storage(
+    ::Type{Array},
+    model,
+    algorithm,
+    schur,
+    dense_condition,
+    coefficient_type,
+)
+    if !isnothing(coefficient_type)
+        throw(ArgumentError("coefficient_type is only supported on the GPU."))
+    end
     input = _inner(model)
     T = eltype(input.b)
     workspace = LRO.ModelWorkspace(

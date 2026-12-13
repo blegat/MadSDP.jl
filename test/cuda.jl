@@ -26,14 +26,23 @@ end
 
 function test_cuda()
     CUDA.allowscalar(false)
-    @testset "Lovász theta beyond order 32" begin
+    @testset "Lovász theta beyond order 32" for coefficient_type in (
+        CUDA.CuArray,
+        CUDA.cuSPARSE.CuSparseMatrixCSC,
+    )
         n = 41
         model = cycle_model(n)
-        solver =
-            MadSDP.MadSDPSolver(model; array_type = CUDA.CuArray, tol = 1e-8)
+        solver = MadSDP.MadSDPSolver(
+            model;
+            array_type = CUDA.CuArray,
+            coefficient_type,
+            tol = 1e-8,
+        )
         MadSDP.solve!(solver; verbose = false)
         @test solver.status == MadNLP.SOLVE_SUCCEEDED
         block = only(solver.blocks)
+        @test LRO.buffer_for_coefficients(solver.model, LRO.MatrixIndex(1)) isa
+              coefficient_type
         @test block.X isa CUDA.CuMatrix
         @test solver.y isa CUDA.CuVector
         X, S, y = Array(block.X), Array(block.S), Array(solver.y)
@@ -49,6 +58,29 @@ function test_cuda()
             model;
             array_type = CUDA.CuArray,
             direction = MadSDP.HKM(),
+        )
+    end
+    @testset "Sparse scaling with an empty column and a block offset" begin
+        ext = Base.get_extension(MadSDP, :MadSDPCUDAExt)
+        G = [1.0 2.0; -3.0 4.0]
+        A = [1.0 -2.0; -2.0 0.0]
+        columns = sparse(hcat(vec(A), zeros(4)))
+        B = CUDA.ones(Float64, 5, 2)
+        ext.scaled_columns!(
+            B,
+            1,
+            CUDA.cuSPARSE.CuSparseMatrixCSC(columns),
+            CUDA.CuArray(G),
+        )
+        @test Array(B) == [ones(1, 2); hcat(vec(G' * A * G), zeros(4))]
+        @test_throws ArgumentError MadSDP.MadSDPSolver(
+            cycle_model(5);
+            coefficient_type = CUDA.cuSPARSE.CuSparseMatrixCSC,
+        )
+        @test_throws ArgumentError MadSDP.MadSDPSolver(
+            cycle_model(5);
+            array_type = CUDA.CuArray,
+            coefficient_type = SparseMatrixCSC,
         )
     end
     @testset "Rank-deficient QR" begin
@@ -80,15 +112,26 @@ function test_cuda()
             array_type = CUDA.CuArray,
         )
     end
-    @testset "JuMP with two PSD blocks" begin
+    @testset "JuMP with two PSD blocks" for use_sparse in (false, true)
         model = JuMP.Model(MadSDP.Optimizer)
         JuMP.set_silent(model)
         JuMP.set_attribute(model, "array_type", CUDA.CuArray)
+        if use_sparse
+            JuMP.set_attribute(
+                model,
+                "coefficient_type",
+                CUDA.cuSPARSE.CuSparseMatrixCSC,
+            )
+        end
         JuMP.@variable(model, t)
         c = JuMP.@constraint(model, [t 2; 2 t] in JuMP.PSDCone())
         JuMP.@constraint(model, [t 1 0; 1 t 0; 0 0 t] in JuMP.PSDCone())
         JuMP.@objective(model, Min, t)
         JuMP.optimize!(model)
+        workspace = JuMP.unsafe_backend(model).solver.inner.model
+        coefficients =
+            LRO.buffer_for_coefficients(workspace, LRO.MatrixIndex(1))
+        @test (coefficients isa CUDA.cuSPARSE.CuSparseMatrixCSC) == use_sparse
         @test JuMP.is_solved_and_feasible(model; dual = true)
         @test JuMP.objective_value(model) ≈ 2 atol = 1e-6
         @test JuMP.value(t) ≈ 2 atol = 1e-6

@@ -47,9 +47,22 @@ so blocks may exceed order 32 and may have different orders. Iterates,
 residuals, factors and Newton directions stay on the GPU. The CPU controls
 the iterations and checks scalar convergence and step-length criteria.
 
-MadSDP uses LowRankOpt’s `DenseModelWorkspace` for device storage, constraint
-evaluation and Jacobian products. For local development, develop both
-checkouts in a fresh Julia environment before loading the packages.
+MadSDP uses LowRankOpt’s `ArrayModelWorkspace` for GPU constraint evaluation
+and Jacobian products. By default it stores dense coefficient columns.
+For constraints with few nonzeros, such as the edge matrices in Lovász
+theta, enable compressed sparse column storage from JuMP with
+
+```julia
+JuMP.set_attribute(model, "array_type", CUDA.CuArray)
+JuMP.set_attribute(model, "coefficient_type", CUDA.cuSPARSE.CuSparseMatrixCSC)
+```
+
+The same `coefficient_type` keyword works with `MadSDPSolver`. A CUDA kernel
+forms each scaled column directly from the stored nonzeros. Its cost per
+column grows with the number of nonzeros times the squared block order.
+
+For local development, develop both checkouts in a fresh Julia environment
+before loading the packages.
 
 ```julia
 import Pkg

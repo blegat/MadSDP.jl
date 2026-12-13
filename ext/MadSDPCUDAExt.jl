@@ -4,8 +4,9 @@ import CUDA
 import LinearAlgebra as LA
 import LowRankOpt as LRO
 import MadSDP
+import SparseArrays as SA
 
-MadSDP._inner(model::LRO.DenseModelWorkspace) = model
+MadSDP._inner(model::LRO.ArrayModelWorkspace) = model
 MadSDP._host_array(x::CUDA.CuArray) = Array(x)
 MadSDP.default_schur(::Type{CUDA.CuArray}) = MadSDP.QRSchur()
 MadSDP.default_step(::Type{CUDA.CuArray}) = MadSDP.CholeskyBacktrack()
@@ -48,6 +49,7 @@ function MadSDP.solver_storage(
     algorithm,
     schur,
     dense_condition,
+    coefficient_type,
 )
     input = MadSDP._inner(model)
     T = eltype(input.b)
@@ -64,7 +66,17 @@ function MadSDP.solver_storage(
         )
     end
     m = length(input.b)
-    data = LRO.DenseModelWorkspace(input, CUDA.CuArray)
+    if isnothing(coefficient_type)
+        coefficient_type = CUDA.CuArray
+    elseif coefficient_type !== CUDA.CuArray &&
+           coefficient_type !== CUDA.cuSPARSE.CuSparseMatrixCSC
+        throw(
+            ArgumentError(
+                "Use CuArray or CuSparseMatrixCSC for GPU coefficients.",
+            ),
+        )
+    end
+    data = LRO.ArrayModelWorkspace(input, CUDA.CuArray; coefficient_type)
     blocks = [cu_block(T, size(c, 1)) for c in data.C]
     rows = sum(length, data.C)
     workspace = CuQRWorkspace(
@@ -136,7 +148,7 @@ function MadSDP._slack!(out::CUDA.CuMatrix, model, y, i)
 end
 
 function MadSDP.update_residuals!(
-    solver::MadSDP.MadSDPSolver{T,<:LRO.DenseModelWorkspace},
+    solver::MadSDP.MadSDPSolver{T,<:LRO.ArrayModelWorkspace},
 ) where {T}
     model = solver.model
     copyto!(solver.Rp, model.b)
@@ -149,6 +161,58 @@ function MadSDP.update_residuals!(
     return
 end
 
+function scaled_columns!(B, offset, A::CUDA.CuMatrix, G)
+    n = size(G, 1)
+    columns = reshape(A, n, n, :)
+    factor = reshape(G, n, n, 1)
+    AG = CUDA.cuBLAS.gemm_strided_batched(
+        'N',
+        'N',
+        one(eltype(A)),
+        columns,
+        factor,
+    )
+    scaled =
+        CUDA.cuBLAS.gemm_strided_batched('T', 'N', one(eltype(A)), factor, AG)
+    rows = offset .+ (1:(n^2))
+    B[rows, :] .= reshape(scaled, n^2, :)
+    return
+end
+
+# Column j of A stores vec(Aⱼ). Each thread computes one entry of G' Aⱼ G
+# directly from that column's nonzeros and writes into the dense QR buffer.
+function sparse_columns_kernel!(B, offset, pointers, rows, values, G, n)
+    k = (CUDA.blockIdx().x - Int32(1)) * CUDA.blockDim().x + CUDA.threadIdx().x
+    if k <= n * n
+        col, row = divrem(Int32(k - 1), n)
+        for j in CUDA.blockIdx().y:CUDA.gridDim().y:size(B, 2)
+            acc = zero(eltype(B))
+            @inbounds for p in pointers[j]:(pointers[j+1]-1)
+                c, r = divrem(Int32(rows[p] - 1), n)
+                acc += G[r+1, row+1] * values[p] * G[c+1, col+1]
+            end
+            @inbounds B[offset+k, j] = acc
+        end
+    end
+    return
+end
+
+function scaled_columns!(B, offset, A::CUDA.cuSPARSE.CuSparseMatrixCSC, G)
+    n = size(G, 1)
+    threads = min(n^2, 256)
+    blocks = (cld(n^2, threads), min(size(A, 2), 65535))
+    CUDA.@cuda threads = threads blocks = blocks sparse_columns_kernel!(
+        B,
+        offset,
+        SA.getcolptr(A),
+        SA.rowvals(A),
+        SA.nonzeros(A),
+        G,
+        Int32(n),
+    )
+    return
+end
+
 function MadSDP.factorize_schur!(ws::CuQRWorkspace, solver::MadSDP.MadSDPSolver)
     if solver.m > sum(b -> b.n * (b.n + 1) ÷ 2, solver.blocks)
         return false
@@ -156,18 +220,8 @@ function MadSDP.factorize_schur!(ws::CuQRWorkspace, solver::MadSDP.MadSDPSolver)
     offset = 0
     for (i, b) in enumerate(solver.blocks)
         n = b.n
-        A = reshape(
-            LRO.buffer_for_coefficients(solver.model, LRO.MatrixIndex(i)),
-            n,
-            n,
-            :,
-        )
-        G = reshape(b.work.dir.G, n, n, 1)
-        AG = CUDA.cuBLAS.gemm_strided_batched('N', 'N', one(eltype(A)), A, G)
-        scaled =
-            CUDA.cuBLAS.gemm_strided_batched('T', 'N', one(eltype(A)), G, AG)
-        rows = offset .+ (1:(n^2))
-        ws.B[rows, :] .= reshape(scaled, n^2, :)
+        A = LRO.buffer_for_coefficients(solver.model, LRO.MatrixIndex(i))
+        scaled_columns!(ws.B, offset, A, b.work.dir.G)
         offset += n^2
     end
     ws.scale .= vec(sqrt.(sum(abs2, ws.B; dims = 1)))
