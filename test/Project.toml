@@ -10,6 +10,6 @@ SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [sources]
-LowRankOpt = {url = "https://github.com/blegat/LowRankOpt.jl", rev = "bl/scalar-cone-indices"}
+LowRankOpt = {url = "https://github.com/blegat/LowRankOpt.jl", rev = "main"}
 MadNLP = {url = "https://github.com/MadNLP/MadNLP.jl", rev = "master", subdir = "MadNLP"}
 MadSDP = {path = ".."}

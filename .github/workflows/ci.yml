@@ -25,15 +25,25 @@ jobs:
           version: ${{ matrix.version }}
           arch: ${{ matrix.arch }}
       - uses: julia-actions/cache@v3
-      - name: Use MadCore and MadNLP master
+      - uses: actions/checkout@v7
+        with:
+          repository: blegat/LowRankOpt.jl
+          ref: main
+          path: LowRankOpt
+      - name: Allow MadCore master until 0.12.2 is released
+        run: |
+          # Master has SYEVR but still declares version 0.12.1.
+          sed -i 's/^MadCore = "0.12.2"$/MadCore = "0.12.1"/' LowRankOpt/Project.toml
+          # Let Pkg.test inherit the local checkout from the root manifest.
+          sed -i '/^LowRankOpt = {url/d' test/Project.toml
+      - name: Use LowRankOpt main with MadCore and MadNLP master
         shell: julia --color=yes --project=. {0}
         run: |
           import Pkg
-          # Julia 1.10 ignores the [sources] entries in Project.toml.
+          Pkg.develop(path = "LowRankOpt")
           Pkg.add([
               Pkg.PackageSpec(name = "MadCore", rev = "master"),
               Pkg.PackageSpec(name = "MadNLP", rev = "master"),
-              Pkg.PackageSpec(name = "LowRankOpt", rev = "main"),
           ])
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
