@@ -55,8 +55,12 @@ function MadSDP.solver_storage(
     T = eltype(input.b)
     if !(
         algorithm isa MadSDP.PrimalDual{<:MadSDP.NT,<:MadSDP.CholeskyBacktrack}
-    ) || !(schur isa MadSDP.QRSchur)
-        throw(ArgumentError("CUDA requires NT, CholeskyBacktrack and QRSchur."))
+    ) || !(schur isa Union{MadSDP.QRSchur,MadSDP.DenseCholesky})
+        throw(
+            ArgumentError(
+                "CUDA requires NT, CholeskyBacktrack and QRSchur or DenseCholesky.",
+            ),
+        )
     end
     if !iszero(LRO.num_scalars(input)) || isempty(input.b) || T !== Float64
         throw(
@@ -67,7 +71,9 @@ function MadSDP.solver_storage(
     end
     m = length(input.b)
     if isnothing(coefficient_type)
-        coefficient_type = CUDA.CuArray
+        coefficient_type =
+            schur isa MadSDP.DenseCholesky ? CUDA.cuSPARSE.CuSparseMatrixCSC :
+            CUDA.CuArray
     elseif coefficient_type !== CUDA.CuArray &&
            coefficient_type !== CUDA.cuSPARSE.CuSparseMatrixCSC
         throw(
@@ -76,8 +82,20 @@ function MadSDP.solver_storage(
             ),
         )
     end
+    if schur isa MadSDP.DenseCholesky && coefficient_type === CUDA.CuArray
+        throw(
+            ArgumentError(
+                "GPU DenseCholesky requires CuSparseMatrixCSC coefficients.",
+            ),
+        )
+    end
     data = LRO.ArrayModelWorkspace(input, CUDA.CuArray; coefficient_type)
     blocks = [cu_block(T, size(c, 1)) for c in data.C]
+    if schur isa MadSDP.DenseCholesky
+        H = CUDA.zeros(T, m, m)
+        workspace = MadSDP.DenseCholeskyWorkspace(H, LA.Cholesky(H, 'L', 0))
+        return data, blocks, workspace
+    end
     rows = sum(length, data.C)
     workspace = CuQRWorkspace(
         CUDA.zeros(T, rows, m),
@@ -157,6 +175,41 @@ function MadSDP.update_residuals!(
         LRO.add_jtprod!(model, b.X, solver.Rp, idx)
         LRO.cons!(model, solver.y, b.Rd, idx)
         b.Rd .-= b.S
+    end
+    return
+end
+
+function MadSDP.solve_directions!(
+    ws::MadSDP.DenseCholeskyWorkspace{T,<:CUDA.CuMatrix},
+    solver::MadSDP.MadSDPSolver{T},
+    μ::T,
+    corrected::Bool,
+) where {T}
+    # ΔX = base + W A*(Δy) W, where base = μ S⁻¹ - X - W Rd W + corr.
+    copyto!(solver.dely, solver.Rp)
+    for (i, b) in enumerate(solver.blocks)
+        W = b.work.dir.W
+        LA.mul!(b.buf, W, b.Rd)
+        LA.mul!(b.work.delX, b.buf, W)
+        @. b.work.delX = μ * b.Si - b.X - b.work.delX
+        if corrected
+            b.work.delX .+= b.work.corr
+        end
+        LRO.add_jtprod!(
+            solver.model,
+            b.work.delX,
+            solver.dely,
+            LRO.MatrixIndex(i),
+        )
+    end
+    MadSDP.schur_solve!(ws, solver.dely)
+    for (i, b) in enumerate(solver.blocks)
+        W = b.work.dir.W
+        LRO.jprod!(solver.model, solver.dely, b.work.delS, LRO.MatrixIndex(i))
+        LA.mul!(b.buf, W, b.work.delS)
+        LA.mul!(b.work.delX, b.buf, W, -one(T), one(T))
+        MadSDP._symmetrize!(b.work.delX)
+        b.work.delS .+= b.Rd
     end
     return
 end

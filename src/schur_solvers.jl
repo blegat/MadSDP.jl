@@ -4,9 +4,9 @@ check_schur(::AbstractSchurSolver, ::AbstractAlgorithm) = nothing
 
 needs_schur_buffer(::AbstractSchurSolver) = true
 
-mutable struct DenseCholeskyWorkspace{T}
-    H::Matrix{T}
-    F::LinearAlgebra.Cholesky{T,Matrix{T}}
+mutable struct DenseCholeskyWorkspace{T,M<:AbstractMatrix{T}}
+    H::M
+    F::LinearAlgebra.Cholesky{T,M}
 end
 
 function schur_workspace(::DenseCholesky, ::Type{T}, m) where {T}

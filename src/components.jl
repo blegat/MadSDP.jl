@@ -291,7 +291,9 @@ abstract type AbstractSchurSolver end
 """
     DenseCholesky()
 
-LAPACK Cholesky factorization of the dense Schur complement.
+Cholesky factorization of the dense Schur complement using LAPACK on
+the CPU or cuSOLVER on the GPU. The GPU path assembles the matrix from
+sparse coefficient columns.
 """
 struct DenseCholesky <: AbstractSchurSolver end
 

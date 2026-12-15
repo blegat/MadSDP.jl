@@ -91,7 +91,9 @@ The model may also be given as its `LRO.DualModel` adapter or as an
 With CUDA.jl loaded, `array_type = CUDA.CuArray` selects device storage,
 `CholeskyBacktrack()` and dense `QRSchur()` for Float64 PSD models.
 Pass `coefficient_type = CUDA.cuSPARSE.CuSparseMatrixCSC` to keep the
-unscaled coefficient columns sparse on the GPU.
+unscaled coefficient columns sparse on the GPU. With
+`schur = DenseCholesky()`, CUDA uses sparse coefficients by default and
+assembles the dense Schur complement directly.
 
 For instance, the algorithm of `mc_psd` [HRVW96] for the max-cut
 relaxation is
@@ -368,9 +370,7 @@ function factorize_schur!(workspace, solver::MadSDPSolver{T}) where {T}
     for _ in 1:(opt.max_schur_reg)
         LRO.schur_complement!(solver.model, solver.L, solver.R, H)
         if reg > zero(T)
-            @inbounds for i in axes(H, 1)
-                H[i, i] += reg
-            end
+            view(H, LinearAlgebra.diagind(H)) .+= reg
         end
         factorize!(workspace) && return true
         reg = iszero(reg) ? T(1e-12) : 10 * reg
