@@ -27,5 +27,5 @@ SparseArrays = "1.10"
 julia = "1.10"
 
 [sources]
-LowRankOpt = {url = "https://github.com/blegat/LowRankOpt.jl", rev = "bl/scalar-cone-indices"}
+LowRankOpt = {url = "https://github.com/blegat/LowRankOpt.jl", rev = "main"}
 MadNLP = {url = "https://github.com/MadNLP/MadNLP.jl", rev = "master", subdir = "MadNLP"}

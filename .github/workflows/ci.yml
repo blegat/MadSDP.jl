@@ -33,7 +33,7 @@ jobs:
           Pkg.add([
               Pkg.PackageSpec(name = "MadCore", rev = "master"),
               Pkg.PackageSpec(name = "MadNLP", rev = "master"),
-              Pkg.PackageSpec(name = "LowRankOpt", rev = "bl/scalar-cone-indices"),
+              Pkg.PackageSpec(name = "LowRankOpt", rev = "main"),
           ])
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
