@@ -25,16 +25,16 @@ jobs:
           version: ${{ matrix.version }}
           arch: ${{ matrix.arch }}
       - uses: julia-actions/cache@v3
-      - name: Use MadCore master
+      - name: Use MadCore and MadNLP master
         shell: julia --color=yes --project=. {0}
         run: |
           import Pkg
-          Pkg.Registry.add()
-          # MadCore master has SYEVR but still declares version 0.12.1.
-          Pkg.compat("MadCore", nothing)
-          Pkg.add(name = "MadCore", rev = "master")
-          Pkg.compat("MadNLP", nothing)
-          Pkg.add(name = "MadNLP", rev = "master")
+          # Julia 1.10 ignores the [sources] entries in Project.toml.
+          Pkg.add([
+              Pkg.PackageSpec(name = "MadCore", rev = "master"),
+              Pkg.PackageSpec(name = "MadNLP", rev = "master"),
+              Pkg.PackageSpec(name = "LowRankOpt", rev = "bl/scalar-cone-indices"),
+          ])
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
         with:
