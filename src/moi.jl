@@ -63,6 +63,8 @@ function Solver(
     )
 end
 
+_host_array(x::Array) = x
+
 function SolverCore.solve!(
     s::Solver{T},
     ::NLPModels.AbstractNLPModel;   # the LRO model — already cached in `s.model`
@@ -74,17 +76,18 @@ function SolverCore.solve!(
     # Populate the stats fields LRO.Optimizer reads from.
     stats = s.stats
     SolverCore.set_status!(stats, _solvercore_status(s.inner.status))
-    SolverCore.set_objective!(stats, NLPModels.obj(s.model, s.inner.y))
+    free = _host_array(s.inner.y)
+    SolverCore.set_objective!(stats, NLPModels.obj(s.model, free))
     SolverCore.set_solver_specific!(
         stats,
         :dual_objective,
         -primal_objective(s.inner),
     )
-    SolverCore.set_solution!(stats, s.inner.y)
+    SolverCore.set_solution!(stats, free)
     multipliers = LRO.VectorizedConeVector(stats.multipliers, s.model.dim)
     multipliers[LRO.ScalarIndex] .= -s.inner.x
     for (i, block) in enumerate(s.inner.blocks)
-        multipliers[LRO.MatrixIndex(i)] .= -block.X
+        multipliers[LRO.MatrixIndex(i)] .= .-_host_array(block.X)
     end
     SolverCore.set_constraint_multipliers!(stats, stats.multipliers)
     SolverCore.set_residuals!(stats, s.inner.inf_pr, s.inner.inf_du)

@@ -4,16 +4,26 @@
 # `PrimalVector`. The algorithm is assembled from the components of
 # `components.jl`; this file contains what all algorithms share.
 
-mutable struct MadSDPSolver{T,M,B<:SDPBlock{T},A<:AbstractAlgorithm,AS,I,SW}
+mutable struct MadSDPSolver{
+    T,
+    M,
+    B<:SDPBlock{T},
+    A<:AbstractAlgorithm,
+    AS,
+    I,
+    SW,
+    V<:AbstractVector{T},
+    SC,
+}
     model::M                            # LRO.ModelWorkspace
     algorithm::A
     state::AS                           # see `algorithm_state`
     initial_point::I
     schur::SW                           # workspace of the Schur solver
     blocks::Vector{B}
-    y::Vector{T}                        # native free-variable iterate
-    dely::Vector{T}
-    Rp::Vector{T}                       # negative Lagrangian gradient
+    y::V                        # native free-variable iterate
+    dely::V
+    Rp::V                       # negative Lagrangian gradient
     # Scalar (LP) block — possibly empty (n_scalar == 0).
     n_scalar::Int
     x::Vector{T}                        # scalar cone multipliers x ≥ 0
@@ -24,13 +34,13 @@ mutable struct MadSDPSolver{T,M,B<:SDPBlock{T},A<:AbstractAlgorithm,AS,I,SW}
     zinv::Vector{T}                     # 1 ./ z
     corr_lin::Vector{T}                 # Mehrotra second-order correction
     work_scalar::Vector{T}              # scratch buffer of length n_scalar
-    work_m::Vector{T}                   # scratch buffer of length m
+    work_m::V                   # scratch buffer of length m
     rd_nonzero::Vector{Bool}            # whether `Rd` is above roundoff
     cnorm::Vector{T}                    # ‖C_i‖_∞
     # Schur complement scalings `⟨Aⱼ, L Aₖ R⟩`; their scalar parts are `x`
     # and `1 ./ z` so that their product is `x ./ z`.
-    L::LRO.ShapedConeVector{T,Matrix{T}}
-    R::LRO.ShapedConeVector{T,Matrix{T}}
+    L::SC
+    R::SC
     opt::MadSDPOptions{T}
     m::Int
     nblocks::Int
@@ -50,10 +60,13 @@ end
 
 # Original `LRO.Model` — the source of truth for `C`, `b`, `C_lin` and `d_lin`.
 _inner(m::LRO.ModelWorkspace) = m.model
+_inner(m::LRO.Model) = m
 
 """
     MadSDPSolver(
         model::LRO.Model;
+        array_type = Array,
+        coefficient_type = nothing,
         algorithm::AbstractAlgorithm = PrimalDual(direction, step, centering),
         direction::AbstractDirection = NT(),
         step::AbstractStepLength = EigenStep(),
@@ -73,7 +86,12 @@ matrices whose Schur complement contribution uses dense products, see
 [`MadSDPOptions`](@ref).
 
 The model may also be given as its `LRO.DualModel` adapter or as an
-`LRO.ModelWorkspace`, whose buffers are then reused.
+`LRO.ModelWorkspace`. CPU storage reuses the workspace buffers.
+
+With CUDA.jl loaded, `array_type = CUDA.CuArray` selects device storage,
+`CholeskyBacktrack()` and dense `QRSchur()` for Float64 PSD models.
+Pass `coefficient_type = CUDA.cuSPARSE.CuSparseMatrixCSC` to keep the
+unscaled coefficient columns sparse on the GPU.
 
 For instance, the algorithm of `mc_psd` [HRVW96] for the max-cut
 relaxation is
@@ -91,22 +109,20 @@ DualCentering())`.
 """
 function MadSDPSolver(
     model::Union{LRO.Model{T},LRO.ModelWorkspace{T}};
+    array_type = Array,
+    coefficient_type = nothing,
     direction::AbstractDirection = NT(),
-    step::AbstractStepLength = EigenStep(),
+    step::AbstractStepLength = default_step(array_type),
     centering::AbstractCentering = Mehrotra(),
     algorithm::AbstractAlgorithm = PrimalDual(direction, step, centering),
     initial_point::AbstractInitialPoint = default_initial_point(algorithm),
-    schur::AbstractSchurSolver = DenseCholesky(),
+    schur::AbstractSchurSolver = default_schur(array_type),
     dense_condition = LRO.default_dense_condition(),
     options...,
 ) where {T}
     opt = MadSDPOptions{T}(; options...)
-    model = LRO.ModelWorkspace(
-        model;
-        dense_condition,
-        schur = needs_schur_buffer(schur),
-    )
-    if !isempty(_inner(model).d_eq)
+    input = _inner(model)
+    if !isempty(input.d_eq)
         throw(ArgumentError("MadSDP does not support scalar equalities."))
     end
     nblocks = LRO.num_matrices(model)
@@ -116,12 +132,16 @@ function MadSDPSolver(
     end
     check_model(algorithm, model)
     check_schur(schur, algorithm)
-    B = typeof(SDPBlock{T}(algorithm, 1))
-    blocks = B[
-        SDPBlock{T}(algorithm, LRO.side_dimension(model, LRO.MatrixIndex(i))) for i in 1:nblocks
-    ]
-    m = _inner(model).meta.nvar
-    vec_m() = zeros(T, m)
+    model, blocks, workspace = solver_storage(
+        array_type,
+        model,
+        algorithm,
+        schur,
+        dense_condition,
+        coefficient_type,
+    )
+    m = input.meta.nvar
+    vec_m() = fill!(similar(_inner(model).b, T, m), zero(T))
     vec_s() = zeros(T, n_scalar)
     x, zinv = vec_s(), vec_s()
     L = LRO.ShapedConeVector(
@@ -132,13 +152,13 @@ function MadSDPSolver(
         zinv,
         [schur_scaling(algorithm, b)[2] for b in blocks],
     )
-    cnorm = T[LinearAlgebra.norm(_inner(model).C[i], Inf) for i in 1:nblocks]
+    cnorm = T[LinearAlgebra.norm(input.C[i], Inf) for i in 1:nblocks]
     return MadSDPSolver(
         model,
         algorithm,
         algorithm_state(algorithm, T, m),
         initial_point,
-        schur_workspace(schur, T, m),
+        workspace,
         blocks,
         vec_m(),
         vec_m(),
@@ -172,6 +192,35 @@ function MadSDPSolver(
         MadNLP.INITIAL,
         time(),
     )
+end
+
+default_step(::Type{Array}) = EigenStep()
+default_schur(::Type{Array}) = DenseCholesky()
+
+function solver_storage(
+    ::Type{Array},
+    model,
+    algorithm,
+    schur,
+    dense_condition,
+    coefficient_type,
+)
+    if !isnothing(coefficient_type)
+        throw(ArgumentError("coefficient_type is only supported on the GPU."))
+    end
+    input = _inner(model)
+    T = eltype(input.b)
+    workspace = LRO.ModelWorkspace(
+        model;
+        dense_condition,
+        schur = needs_schur_buffer(schur),
+    )
+    B = typeof(SDPBlock{T}(algorithm, 1))
+    blocks = B[
+        SDPBlock{T}(algorithm, LRO.side_dimension(input, idx)) for
+        idx in LRO.matrix_indices(input)
+    ]
+    return workspace, blocks, schur_workspace(schur, T, input.meta.nvar)
 end
 
 check_model(::AbstractAlgorithm, _) = nothing

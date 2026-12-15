@@ -7,15 +7,15 @@
 #   Si           S⁻¹
 #   buf, buf2    scratch matrices
 #   work         workspace of the algorithm, see `block_workspace`
-struct SDPBlock{T,W}
+struct SDPBlock{T,W,M<:AbstractMatrix{T}}
     n::Int
-    X::Matrix{T}
-    S::Matrix{T}
-    Rd::Matrix{T}
-    Ls::Matrix{T}
-    Si::Matrix{T}
-    buf::Matrix{T}
-    buf2::Matrix{T}
+    X::M
+    S::M
+    Rd::M
+    Ls::M
+    Si::M
+    buf::M
+    buf2::M
     work::W
 end
 
@@ -41,11 +41,11 @@ end
 #   corr         second-order correction added to ΔX
 #   dir          workspace of the search direction
 #   step         workspace of the step length strategy
-struct PrimalDualBlock{T,DW,SW}
-    delX::Matrix{T}
-    delS::Matrix{T}
-    Lx::Matrix{T}
-    corr::Matrix{T}
+struct PrimalDualBlock{M,DW,SW}
+    delX::M
+    delS::M
+    Lx::M
+    corr::M
     dir::DW
     step::SW
 end
