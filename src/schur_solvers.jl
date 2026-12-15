@@ -3,6 +3,7 @@
 check_schur(::AbstractSchurSolver, ::AbstractAlgorithm) = nothing
 
 needs_schur_buffer(::AbstractSchurSolver) = true
+needs_dense_columns(::AbstractSchurSolver) = false
 
 mutable struct DenseCholeskyWorkspace{T}
     H::Matrix{T}
@@ -27,15 +28,12 @@ function schur_workspace(s::MadNLPSchur, ::Type{T}, m) where {T}
 end
 
 function factorize!(sys::SchurSystem)
-    try
-        MadNLP.factorize!(sys.linear_solver)
-    catch err
-        err isa LinearAlgebra.PosDefException ||
-            err isa LinearAlgebra.SingularException ||
-            rethrow()
-        return false
-    end
-    return true
+    MadNLP.factorize!(sys.linear_solver)
+    return MadNLP.is_factorized(sys.linear_solver)
 end
 
 schur_solve!(sys::SchurSystem, rhs) = solve_inplace!(sys, rhs)
+
+function schur_workspace(component::AbstractSchurSolver, T, n, model)
+    return schur_workspace(component, T, n)
+end

@@ -29,7 +29,7 @@ end
 function lro_model(L)
     n = size(L, 1)
     A = [sparse([j], [j], [1.0], n, n) for _ in 1:1, j in 1:n]
-    return LRO.DualModel(
+    return LRO.Model(
         [sparse(-L)],
         A,
         ones(n),
@@ -63,9 +63,14 @@ const CONFIGS = [
 const TOL = 2 * 10^-5.5
 
 function madsdp(L, config)
-    solver = MadSDPSolver(lro_model(L); tol = TOL, config...)
+    solver = MadSDPSolver(
+        lro_model(L);
+        tol = TOL,
+        schur = DenseCholesky(),
+        config...,
+    )
     time = @elapsed solve!(solver; verbose = false)
-    return time, solver.iter, -MadSDP.primal_objective(solver), solver.status
+    return time, solver.iter, MadSDP.primal_objective(solver), solver.status
 end
 
 function mcpsd(L)

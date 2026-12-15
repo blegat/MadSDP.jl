@@ -3,6 +3,7 @@ module TestQRSchur
 using Test, LinearAlgebra, SparseArrays
 import LowRankOpt as LRO
 import MadNLP
+import NLPModels
 import MadSDP
 
 function example(; scalars = 0, T = Float64)
@@ -10,7 +11,7 @@ function example(; scalars = 0, T = Float64)
     A = [sparse(T[i == j == k for i in 1:3, j in 1:3]) for _ in 1:1, k in 1:3]
     d = sparse(ones(T, scalars))
     L = sparse(reshape(T.(1:3scalars), 3, scalars))
-    return LRO.DualModel([C], A, ones(T, 3), d, L, [3])
+    return LRO.Model([C], A, ones(T, 3), d, L, [3])
 end
 
 @testset "QR Newton directions" begin
@@ -43,17 +44,14 @@ end
                 end
                 MadSDP._solve_directions!(s, μ, corrected)
                 b = only(s.blocks)
-                lhs =
-                    [
-                        dot(LRO.jac(model, j, LRO.MatrixIndex(1)), b.work.delX)
-                        for j in 1:3
-                    ] + model.C_lin * s.delx
-                @test lhs ≈ s.Rp atol = 1e-10
-                dual = sum(
-                    LRO.jac(model, j, LRO.MatrixIndex(1)) * s.dely[j] for
-                    j in 1:3
-                )
-                @test b.work.delS + dual ≈ b.Rd atol = 1e-10
+                cone_direction = vcat(s.delx, vec(b.work.delX))
+                @test NLPModels.jtprod(model, s.y, cone_direction) ≈ -s.Rp atol =
+                    1e-10
+                slack_direction = vcat(s.delz, vec(b.work.delS))
+                residual = vcat(s.Rd_lin, vec(b.Rd))
+                @test slack_direction ≈
+                      residual + NLPModels.jprod(model, s.y, s.dely) atol =
+                    1e-10
                 W = b.work.dir.W
                 center = μ * inv(b.S) - b.X
                 if corrected
@@ -78,7 +76,7 @@ end
     for model in (
         example(),
         example(; scalars = 2),
-        LRO.DualModel(
+        LRO.Model(
             SparseMatrixCSC{Float64,Int}[],
             Matrix{SparseMatrixCSC{Float64,Int}}(undef, 0, 1),
             [1.0],
@@ -115,7 +113,7 @@ end
         schur = MadSDP.QRSchur(),
     )
     # An unconstrained multiplier gives a zero column of the weighted Jacobian.
-    model = LRO.DualModel(
+    model = LRO.Model(
         [sparse(ones(1, 1))],
         reshape([spzeros(1, 1)], 1, 1),
         [0.0],
@@ -133,7 +131,7 @@ end
         (1, [ones(1, 1), ones(1, 1)]),
         (2, [Matrix(Diagonal([1.0, 0.0])), Matrix(Diagonal([1.0, 0.0]))]),
     )
-        model = LRO.DualModel(
+        model = LRO.Model(
             [sparse(Matrix(1.0I, d, d))],
             reshape(sparse.(matrices), 1, 2),
             ones(2),
@@ -165,21 +163,32 @@ end
 end
 
 @testset "Schur workspace policy" begin
-    dual = example(; scalars = 2)
-    model = LRO.primal_model(dual)
+    model = example(; scalars = 2)
     full = LRO.ModelWorkspace(model)
     lean = LRO.ModelWorkspace(model; schur = false)
-    for input in (dual, model, full, lean),
-        schur in
-        (MadSDP.QRSchur(), MadSDP.DenseCholesky(), MadSDP.MadNLPSchur())
+    for input in (LRO.dual_model(model), model, full, lean),
+        schur in (
+            MadSDP.QRSchur(),
+            MadSDP.DenseCholesky(),
+            MadSDP.MadNLPSchur(),
+            MadSDP.RootKKT(),
+        )
 
         solver =
             MadSDP.MadSDPSolver(input; schur, step = MadSDP.CholeskyBacktrack())
-        @test solver.model.model === model
-        @test isnothing(solver.model.schur_buffer) == (schur isa MadSDP.QRSchur)
-        if input isa LRO.ModelWorkspace
-            @test solver.model.jprod_buffer === input.jprod_buffer
-            @test solver.model.coefficient_buffer === input.coefficient_buffer
+        @test solver.model === model
+        @test solver.workspace isa LRO.ModelWorkspace
+        @test solver.workspace.model === model
+        @test isnothing(solver.workspace.schur_buffer) ==
+              (schur isa Union{MadSDP.QRSchur,MadSDP.RootKKT})
+        @test (
+            eltype(solver.workspace.coefficient_buffer) <:
+            LRO.DenseColumnCoefficients
+        ) == (schur isa MadSDP.RootKKT)
+        if input isa LRO.ModelWorkspace && !(schur isa MadSDP.RootKKT)
+            @test solver.workspace.jprod_buffer === input.jprod_buffer
+            @test solver.workspace.coefficient_buffer ===
+                  input.coefficient_buffer
         end
         MadSDP.solve!(solver; verbose = false)
         @test solver.status == MadNLP.SOLVE_SUCCEEDED

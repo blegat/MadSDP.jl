@@ -35,7 +35,7 @@ function factorize_schur!(
     solver::MadSDPSolver,
 ) where {T}
     if isempty(ws.entries)
-        model = _inner(solver.model)
+        model = solver.workspace.model
         for idx in LRO.matrix_indices(model)
             entries = Tuple{Int,Matrix{T}}[]
             for j in 1:solver.m
@@ -70,7 +70,7 @@ function factorize_schur!(
         end
         offset += b.n * (b.n + 1) ÷ 2
     end
-    C = _inner(solver.model).C_lin
+    C = solver.workspace.model.C_lin
     for k in axes(C, 2)
         weight = sqrt(solver.x[k] / solver.z[k])
         for p in SparseArrays.nzrange(C, k)
@@ -159,14 +159,20 @@ function solve_directions!(
         LinearAlgebra.mul!(b.work.delX, b.buf, G')
         _symmetrize!(b.work.delX)
         # `LRO.unsafe_jprod` gives `-A*(Δy)`.
-        J_dy = LRO.unsafe_jprod(solver.model, solver.dely, LRO.MatrixIndex(i))
+        J_dy =
+            LRO.unsafe_jprod(solver.workspace, solver.dely, LRO.MatrixIndex(i))
         copyto!(b.work.delS, b.Rd)
         _axpy_sparse_dense!(b.work.delS, one(T), J_dy)
         _symmetrize!(b.work.delS)
         offset += b.n * (b.n + 1) ÷ 2
     end
-    LinearAlgebra.mul!(solver.delz, _inner(solver.model).C_lin', solver.dely)
-    solver.delz .= solver.Rd_lin .- solver.delz
+    LRO.jprod!(
+        solver.workspace,
+        solver.dely,
+        solver.delz,
+        LRO.NonnegativesIndex,
+    )
+    solver.delz .+= solver.Rd_lin
     for k in 1:solver.n_scalar
         solver.delx[k] = sqrt(solver.x[k] / solver.z[k]) * direction[offset+k]
     end

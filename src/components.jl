@@ -298,7 +298,7 @@ struct DenseCholesky <: AbstractSchurSolver end
 """
     MadNLPSchur(linear_solver = MadNLP.LapackCPUSolver)
 
-Factorization with a `MadNLP.AbstractLinearSolver`, e.g., to use a GPU.
+Factorization with a MadNLP linear solver, e.g., to use a GPU.
 """
 struct MadNLPSchur <: AbstractSchurSolver
     linear_solver::Type
@@ -322,3 +322,47 @@ MadSDPSolver(model; schur = QRSchur(),
 ```
 """
 struct QRSchur <: AbstractSchurSolver end
+
+"""
+    AugmentedKKT(; linear_solver = MadNLP.MumpsSolver, options...)
+
+Normal equations of the PSD and nonnegative cones with the equality rows of
+the model kept explicit, solved with a sparse symmetric indefinite
+factorization by `linear_solver`, a MadNLP linear solver. The
+remaining keywords are options of `linear_solver`.
+"""
+struct AugmentedKKT <: AbstractSchurSolver
+    linear_solver::Type
+    options::NamedTuple
+end
+function AugmentedKKT(; linear_solver = MadNLP.MumpsSolver, options...)
+    return AugmentedKKT(linear_solver, NamedTuple(options))
+end
+
+"""
+    RootKKT(;
+        linear_solver = MadNLP.MumpsSolver,
+        cone_hessian = false,
+        options...,
+    )
+
+Sparse KKT system with the NT-scaled square roots of the cones, see
+`root_kkt.jl`, solved with a sparse symmetric indefinite factorization by
+`linear_solver`, a MadNLP linear solver. With `cone_hessian`, each
+PSD block whose NT Hessian `H` has fewer structural nonzeros contributes
+`[0 Aᵀ; A -H⁻¹]` instead, keeping the sparsity of its coefficients `A`. The
+equality rows of the model are kept explicit. The remaining keywords are
+options of `linear_solver`.
+"""
+struct RootKKT <: AbstractSchurSolver
+    linear_solver::Type
+    cone_hessian::Bool
+    options::NamedTuple
+end
+function RootKKT(;
+    linear_solver = MadNLP.MumpsSolver,
+    cone_hessian = false,
+    options...,
+)
+    return RootKKT(linear_solver, cone_hessian, NamedTuple(options))
+end
