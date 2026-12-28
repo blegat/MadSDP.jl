@@ -100,12 +100,11 @@ end
     JuMP.@variable(model, x)
     JuMP.@constraint(model, [1 x; x 1] in JuMP.PSDCone())
     JuMP.@objective(model, Min, x)
-    output = mktemp() do path, io
-        redirect_stdout(() -> JuMP.optimize!(model), io)
-        close(io)
-        return read(path, String)
-    end
-    @test occursin("mumps_pivtl", output)
+    @test_logs(
+        (:warn, r"mumps_pivtl"),
+        match_mode = :any,
+        JuMP.optimize!(model),
+    )
     @test JuMP.termination_status(model) == MOI.OPTIMAL
 end
 @testset "Cone Hessian triangular coordinates" begin
