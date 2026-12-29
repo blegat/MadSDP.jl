@@ -74,8 +74,9 @@ end
 position(sys::SparseKKTSystem, i, j) = sys.positions[max(i, j), min(i, j)]
 
 # Symmetric scaling `D K D` by Ruiz's algorithm: every row is repeatedly divided
-# by the square root of its largest entry so that these all converge to one. The
-# regularization of `factorize!` is then small compared to every row.
+# by the square root of its largest entry so that these all converge to one. It
+# stops once they are between 1/2 and 2 since only their order of magnitude
+# matters for the regularization of `factorize!` to be small compared to them.
 function equilibrate!(sys::SparseKKTSystem{T}; iterations = 10) where {T}
     K, scale, largest = sys.matrix, sys.scale, sys.trial
     fill!(scale, one(T))
@@ -85,6 +86,9 @@ function equilibrate!(sys::SparseKKTSystem{T}; iterations = 10) where {T}
             i, value = K.rowval[p], abs(K.nzval[p])
             largest[i] = max(largest[i], value)
             largest[j] = max(largest[j], value)
+        end
+        if all(x -> iszero(x) || one(T) / 2 <= x <= 2, largest)
+            break
         end
         for i in eachindex(largest)
             largest[i] = iszero(largest[i]) ? one(T) : inv(sqrt(largest[i]))

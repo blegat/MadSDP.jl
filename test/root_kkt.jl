@@ -73,7 +73,7 @@ end
         D = Diagonal(sys.scale)
         @test Matrix(sys.matrix) ≈ D * K * D
         scaled = Symmetric(Matrix(sys.matrix), :L)
-        @test maximum(abs, scaled, dims = 2) ≈ ones(5) rtol = 1e-2
+        @test all(x -> 1 / 2 <= x <= 2, maximum(abs, scaled, dims = 2))
     end
 end
 @testset "Dependent equalities" begin
