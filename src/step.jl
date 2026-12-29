@@ -218,10 +218,22 @@ function _eigen_step(
     return λ > -sqrt(eps(T)) ? one(T) : min(one(T), -T(τ) / λ)
 end
 
-function block_step_lengths(s::EigenStep, b::SDPBlock, _)
+# Smallest of `bound` and the step of `_eigen_step`. The eigenvalue is only
+# needed if the block restricts the step further than `bound`, that is, if
+# `X + bound / τ * Δ` is not positive definite. With many small blocks, few of
+# them do and this Cholesky factorization is much cheaper than the eigenvalue.
+function _screened_eigen_step(b::SDPBlock, X, L, Δ, s::EigenStep, bound)
+    if b.n <= s.dense_size && _is_add_mul_posdef(b.buf, X, bound / s.τ, Δ)
+        return bound
+    end
+    return min(bound, _eigen_step(b.work.step, L, Δ, s.τ, s.dense_size))
+end
+
+# Reduces the step lengths `α` and `β` to keep the block `b` positive definite.
+function block_step_lengths(s::EigenStep, b::SDPBlock, _, α, β)
     return (
-        _eigen_step(b.work.step, b.work.Lx, b.work.delX, s.τ, s.dense_size),
-        _eigen_step(b.work.step, b.Ls, b.work.delS, s.τ, s.dense_size),
+        _screened_eigen_step(b, b.X, b.work.Lx, b.work.delX, s, α),
+        _screened_eigen_step(b, b.S, b.Ls, b.work.delS, s, β),
     )
 end
 
@@ -241,8 +253,7 @@ function step_lengths(s::EigenStep, solver)
     T = eltype(solver.y)
     α = β = one(T)
     for b in solver.blocks
-        α_b, β_b = block_step_lengths(s, b, solver.schur)
-        α, β = min(α, α_b), min(β, β_b)
+        α, β = block_step_lengths(s, b, solver.schur, α, β)
     end
     return _vector_step_lengths(solver, α, β, s.τ)
 end

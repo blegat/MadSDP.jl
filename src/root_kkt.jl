@@ -371,23 +371,40 @@ end
 # NT coordinates already have X = S = Diagonal(D). Reuse the scaled
 # directions of the solve instead of factoring X and solving with Lx.
 prepare_step!(::EigenStep, ::SDPBlock, ::RootKKTWorkspace) = true
-function _nt_step_bound!(workspace, direction, D, tau)
+# As in `_screened_eigen_step`, the eigenvalue is only computed if the block
+# restricts the step further than `bound`.
+function _nt_step_bound!(b::SDPBlock{T}, direction, tau::T, bound::T) where {T}
+    D = b.work.dir.D
+    @. b.buf = bound / tau * direction
+    for i in eachindex(D)
+        b.buf[i, i] += D[i]
+    end
+    F = LinearAlgebra.cholesky!(
+        LinearAlgebra.Hermitian(b.buf, :L);
+        check = false,
+    )
+    if LinearAlgebra.issuccess(F)
+        return bound
+    end
+    workspace = b.work.step
     matrix = workspace.eigen.scratch
     for j in axes(matrix, 2), i in axes(matrix, 1)
         matrix[i, j] = direction[i, j] / sqrt(D[i] * D[j])
     end
     lambda = LRO.eigmin!(workspace.eigen, matrix)
-    return lambda >= 0 ? one(lambda) : min(one(lambda), -tau / lambda)
+    return lambda >= 0 ? bound : min(bound, -tau / lambda)
 end
 function block_step_lengths(
     s::EigenStep,
     b::SDPBlock{T},
     ::RootKKTWorkspace,
+    α,
+    β,
 ) where {T}
     dir = b.work.dir
     return (
-        _nt_step_bound!(b.work.step, dir.M, dir.D, T(s.τ)),
-        _nt_step_bound!(b.work.step, dir.tmp, dir.D, T(s.τ)),
+        _nt_step_bound!(b, dir.M, T(s.τ), α),
+        _nt_step_bound!(b, dir.tmp, T(s.τ), β),
     )
 end
 
