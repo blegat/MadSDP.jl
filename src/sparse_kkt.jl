@@ -74,25 +74,37 @@ end
 position(sys::SparseKKTSystem, i, j) = sys.positions[max(i, j), min(i, j)]
 
 # Symmetric scaling `D K D` by Ruiz's algorithm: every row is repeatedly divided
-# by the square root of its largest entry so that these all converge to one. The
-# regularization of `factorize!` is then small compared to every row.
+# by the square root of its largest entry so that these all converge to one. It
+# stops once they are between 1/2 and 2 since only their order of magnitude
+# matters for the regularization of `factorize!` to be small compared to them.
+# The matrix is only scaled at the end so that each iteration reads it once.
 function equilibrate!(sys::SparseKKTSystem{T}; iterations = 10) where {T}
     K, scale, largest = sys.matrix, sys.scale, sys.trial
+    rows, values = SparseArrays.rowvals(K), SparseArrays.nonzeros(K)
     fill!(scale, one(T))
     for _ in 1:iterations
         fill!(largest, zero(T))
-        for j in axes(K, 2), p in SparseArrays.nzrange(K, j)
-            i, value = K.rowval[p], abs(K.nzval[p])
-            largest[i] = max(largest[i], value)
-            largest[j] = max(largest[j], value)
+        @inbounds for j in axes(K, 2)
+            column = zero(T)
+            for p in SparseArrays.nzrange(K, j)
+                i = rows[p]
+                value = abs(values[p]) * scale[i] * scale[j]
+                largest[i] = max(largest[i], value)
+                column = max(column, value)
+            end
+            largest[j] = max(largest[j], column)
         end
-        for i in eachindex(largest)
-            largest[i] = iszero(largest[i]) ? one(T) : inv(sqrt(largest[i]))
+        if all(x -> iszero(x) || one(T) / 2 <= x <= 2, largest)
+            break
         end
-        for j in axes(K, 2), p in SparseArrays.nzrange(K, j)
-            K.nzval[p] *= largest[K.rowval[p]] * largest[j]
+        for i in eachindex(scale, largest)
+            if !iszero(largest[i])
+                scale[i] /= sqrt(largest[i])
+            end
         end
-        scale .*= largest
+    end
+    @inbounds for j in axes(K, 2), p in SparseArrays.nzrange(K, j)
+        values[p] *= scale[rows[p]] * scale[j]
     end
     return
 end
