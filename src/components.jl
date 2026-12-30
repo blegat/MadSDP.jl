@@ -286,6 +286,32 @@ struct ScaledIdentity{T} <: AbstractInitialPoint
 end
 
 """
+    LeastSquaresPoint(margin = 1.0)
+
+Starts from the free variables `y` satisfying the equalities and minimizing the
+norm of the cone slacks `S = C - A*(y)`, and from the cone multipliers `X` of
+minimum norm satisfying `A(X) = b`. If the smallest eigenvalue over the cones
+of `X` (resp. `S`) is smaller than the maximum of `margin` and a tenth of the
+average positive one, a multiple of the identity is added so that it is equal
+to it. This is the initial point of CVXOPT [Van10].
+
+It costs one factorization and two solves with the Schur component, i.e., about
+one iteration. It requires a [`PrimalDual`](@ref) algorithm.
+
+[Van10] Vandenberghe, Lieven. "The CVXOPT linear and quadratic cone program
+solvers." (2010).
+"""
+struct LeastSquaresPoint{T} <: AbstractInitialPoint
+    margin::T
+    function LeastSquaresPoint(margin::T = 1.0) where {T<:Real}
+        if !isfinite(margin) || margin <= 0
+            throw(ArgumentError("The margin must be finite and positive."))
+        end
+        return new{T}(margin)
+    end
+end
+
+"""
     DualShift(initial_shift = 1.0, max_shift = 1e10)
 
 Strictly feasible native iterate `y = -ρ 1` with `X = I` and `x = 1`.

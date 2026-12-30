@@ -2,6 +2,7 @@ module TestIdentityScale
 
 using Test, LinearAlgebra, SparseArrays
 import LowRankOpt as LRO
+import MadNLP
 import MadSDP
 
 function example(; scalars = 0, T = Float64)
@@ -39,6 +40,49 @@ end
     @test solver.blocks[1].S ≈ expected * I(3)
     @test solver.x ≈ fill(expected, 2)
     @test solver.z ≈ fill(expected, 2)
+end
+
+@testset "Least squares point with $(nameof(typeof(schur)))" for schur in (
+    MadSDP.RootKKT(),
+    MadSDP.AugmentedKKT(),
+    MadSDP.DenseCholesky(),
+    MadSDP.QRSchur(),
+)
+    model = example(; scalars = 2)
+    margin = 0.5
+    solver = MadSDP.MadSDPSolver(
+        model;
+        schur,
+        initial_point = MadSDP.LeastSquaresPoint(margin),
+    )
+    MadSDP.initialize!(solver)
+    # The columns are the constraints, `A[i, j]` being the unit matrices.
+    J = [kron(I(3), I(3))[:, [1, 5, 9]]; Matrix(model.C_lin)']
+    c = [vec(Matrix(model.C[1])); Vector(model.d_lin)]
+    y = J \ c
+    @test solver.y ≈ y
+    function shifted(v)
+        λ = [eigvals(Symmetric(reshape(v[1:9], 3, 3))); v[10:end]]
+        target = max(margin, sum(max.(λ, 0)) / 50)
+        return v + max(target - minimum(λ), 0) * [vec(I(3)); ones(2)]
+    end
+    b = solver.blocks[1]
+    @test [vec(b.S); solver.z] ≈ shifted(c - J * y)
+    @test [vec(b.X); solver.x] ≈ shifted(pinv(J') * model.b)
+    MadSDP.solve!(solver; verbose = false)
+    @test solver.status == MadNLP.SOLVE_SUCCEEDED
+end
+
+@testset "Least squares point arguments" begin
+    for margin in (0, -1.0, Inf, NaN)
+        @test_throws ArgumentError MadSDP.LeastSquaresPoint(margin)
+    end
+    solver = MadSDP.MadSDPSolver(
+        example();
+        algorithm = MadSDP.DualCentering(),
+        initial_point = MadSDP.LeastSquaresPoint(),
+    )
+    @test_throws ArgumentError MadSDP.initialize!(solver)
 end
 
 end

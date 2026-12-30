@@ -366,11 +366,11 @@ function initial_point!(solver::MadSDPSolver{T}, p::DualShift) where {T}
 end
 
 function initialize!(solver::MadSDPSolver)
-    initial_point!(solver, solver.initial_point)
     fill!(solver.equality.eta, 0)
     solver.iter = 0
     solver.status = MadNLP.REGULAR
     solver.start_time = time()
+    initial_point!(solver, solver.initial_point)
     initialize_algorithm!(solver, solver.algorithm)
     return
 end

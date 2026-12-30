@@ -12,7 +12,12 @@ export MadSDPSolver, MadSDPOptions, madsdp, solve!
 export PrimalDual, DualCentering
 export NT, HKM, EigenStep, CholeskyBacktrack, Mehrotra, AdaptiveMu
 export ScaledIdentity,
-    InitialPoint, DualShift, DenseCholesky, MadNLPSchur, QRSchur
+    LeastSquaresPoint,
+    InitialPoint,
+    DualShift,
+    DenseCholesky,
+    MadNLPSchur,
+    QRSchur
 export AugmentedKKT, RootKKT
 
 include("options.jl")
@@ -26,6 +31,7 @@ include("schur_solvers.jl")
 include("step.jl")
 include("solver.jl")
 include("primal_dual.jl")
+include("least_squares_point.jl")
 include("qr_schur.jl")
 include("dual_centering.jl")
 include("sparse_kkt.jl")

@@ -108,7 +108,7 @@ The available components are:
 | `direction` | `MadSDP.NT()` (Nesterov–Todd) | `MadSDP.HKM()` |
 | `step` | `MadSDP.EigenStep()` | `MadSDP.EigenStep(τ; τ_min)`, `MadSDP.CholeskyBacktrack()` |
 | `centering` | `MadSDP.Mehrotra()` | `MadSDP.Mehrotra(σ_exponent; corrections, scale_residuals)`, `MadSDP.AdaptiveMu(; mehrotra_below)` |
-| `initial_point` | `MadSDP.ScaledIdentity()` for `PrimalDual` | `MadSDP.ScaledIdentity(scale)`, `MadSDP.DualShift()`, `MadSDP.InitialPoint(X, y; x)` |
+| `initial_point` | `MadSDP.ScaledIdentity()` for `PrimalDual` | `MadSDP.ScaledIdentity(scale)`, `MadSDP.LeastSquaresPoint()`, `MadSDP.DualShift()`, `MadSDP.InitialPoint(X, y; x)` |
 | `schur` | `MadSDP.RootKKT()` for `NT()`, `MadSDP.AugmentedKKT()` for `HKM()`, `MadSDP.DenseCholesky()` for `DualCentering` | `MadSDP.RootKKT(cone_hessian = true)`, `MadSDP.DenseCholesky()`, `MadSDP.MadNLPSchur(linear_solver)`, `MadSDP.QRSchur()` |
 
 The `direction`, `step`, and `centering` options configure the default `PrimalDual` algorithm. If you set `algorithm` explicitly, configure these components in `MadSDP.PrimalDual(; direction, step, centering)` instead.
