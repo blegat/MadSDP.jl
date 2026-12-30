@@ -149,13 +149,25 @@ end
 
 function update_termination!(solver::MadSDPSolver{T}, ::PrimalDual) where {T}
     pobj = _linear_objective(solver)
-    dobj = -_cone_objective(solver)
+    cone_objective = _cone_objective(solver)
+    dobj = -cone_objective
     solver.obj_val = pobj + solver.model.objective_constant
     _update_infeasibilities!(solver)
     solver.inf_compl = abs(pobj - dobj) / max(T(1), abs(pobj) + abs(dobj))
     converged =
         max(solver.inf_pr, solver.inf_du, solver.inf_compl) <= solver.opt.tol
     _update_status!(solver, converged)
+    # Detect a conic Farkas ray before an infeasible path can overflow.
+    if !converged && solver.inf_pr > solver.opt.tol && cone_objective < 0
+        constant = solver.model.b
+        residual = maximum(
+            (abs(constant[j]-solver.Rp[j]) for j in eachindex(constant));
+            init = zero(T),
+        )
+        if residual/(-cone_objective) <= T(1e-8)
+            solver.status = MadNLP.INFEASIBLE_PROBLEM_DETECTED
+        end
+    end
     if solver.status == MadNLP.REGULAR &&
        _barrier_dim(solver) > 0 &&
        solver.mu < solver.opt.mu_min

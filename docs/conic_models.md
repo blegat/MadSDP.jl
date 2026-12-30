@@ -56,3 +56,8 @@ before adding the constraint.
 ```julia
 JuMP.add_bridge(model, MOI.Bridges.Constraint.SOCtoPSDBridge)
 ```
+
+Unsuccessful iterates are checked for valid Farkas or recession rays.
+A Farkas check during iteration prevents an infeasible SOC path from
+overflowing. Reported certificates are normalized and independently
+verified against the original conic model.

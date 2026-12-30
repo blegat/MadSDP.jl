@@ -95,6 +95,11 @@ function SolverCore.solve!(
     verbose::Int = 1,
     kws...,
 ) where {T}
+    SolverCore.set_solver_specific!(s.stats, :dual_certificate, false)
+    SolverCore.set_solver_specific!(s.stats, :primal_certificate, false)
+    if iszero(s.model.meta.nvar)
+        return _constant_problem!(s; tol = get(kws, :tol, T(1e-7)))
+    end
     s.inner = MadSDPSolver(s.model; dense_condition = s.dense_condition, kws...)
     solve!(s.inner; verbose = verbose > 0)
     # Populate the stats fields LRO.Optimizer reads from.
@@ -109,6 +114,32 @@ function SolverCore.solve!(
     SolverCore.set_solution!(stats, s.inner.y)
     _constraint_multipliers!(s)
     SolverCore.set_constraint_multipliers!(stats, stats.multipliers)
+    if stats.status ∉ (:first_order, :acceptable) &&
+       LRO.constraint_violation(s.model, stats.solution) > s.inner.opt.tol
+        scale = LRO.infeasibility_certificate(s.model, -stats.multipliers)
+        if !isnothing(scale)
+            stats.multipliers ./= scale
+            SolverCore.set_status!(stats, :infeasible)
+            SolverCore.set_solver_specific!(stats, :dual_certificate, true)
+            SolverCore.set_solver_specific!(stats, :dual_objective, one(T))
+        end
+    end
+    if stats.status ∉ (:first_order, :acceptable, :infeasible)
+        for candidate in (stats.solution, s.inner.dely)
+            scale = LRO.recession_certificate(s.model, candidate)
+            if !isnothing(scale)
+                SolverCore.set_solution!(stats, candidate/scale)
+                SolverCore.set_objective!(stats, -one(T))
+                SolverCore.set_status!(stats, :unbounded)
+                SolverCore.set_solver_specific!(
+                    stats,
+                    :primal_certificate,
+                    true,
+                )
+                break
+            end
+        end
+    end
     SolverCore.set_residuals!(stats, s.inner.inf_pr, s.inner.inf_du)
     SolverCore.set_iter!(stats, s.inner.iter)
     SolverCore.set_time!(stats, time() - s.inner.start_time)
@@ -134,6 +165,20 @@ function Optimizer()
     opt = LRO.Optimizer{Float64}()
     MOI.set(opt, MOI.RawOptimizerAttribute("solver"), Solver)
     return opt
+end
+
+function _constant_problem!(s::Solver{T}; tol = T(1e-7)) where {T}
+    model, stats = s.model, s.stats
+    feasible = LRO.constraint_violation(model, T[]) <= tol
+    SolverCore.set_status!(stats, feasible ? :first_order : :infeasible)
+    SolverCore.set_solution!(stats, T[])
+    SolverCore.set_objective!(stats, model.objective_constant)
+    SolverCore.set_solver_specific!(stats, :dual_objective, zero(T))
+    SolverCore.set_constraint_multipliers!(stats, zeros(T, model.meta.ncon))
+    SolverCore.set_residuals!(stats, feasible ? zero(T) : T(Inf), zero(T))
+    SolverCore.set_iter!(stats, 0)
+    SolverCore.set_time!(stats, 0.0)
+    return stats
 end
 
 function _constraint_multipliers!(s::Solver{T}) where {T}

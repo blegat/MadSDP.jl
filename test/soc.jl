@@ -250,4 +250,37 @@ end
     @test JuMP.unsafe_backend(model).model.msizes == [3]
 end
 
+# Registered NLPModels rejects `nvar = 0` in `NLPModelMeta`.
+function zero_variables_supported()
+    try
+        NLPModels.NLPModelMeta(0)
+        return true
+    catch
+        return false
+    end
+end
+
+@testset "Constant SOC feasibility" begin
+    if !zero_variables_supported()
+        @test_broken zero_variables_supported()
+        return
+    end
+    for feasible in (false, true)
+        m = JuMP.Model(MadSDP.Optimizer)
+        JuMP.set_silent(m)
+        vector = feasible ? [2.0, 1, 0] : [1.0, 2, 0]
+        JuMP.@constraint(m, vector in MOI.SecondOrderCone(3))
+        JuMP.@objective(m, Min, 7)
+        JuMP.optimize!(m)
+        o = JuMP.unsafe_backend(m)
+        @test JuMP.termination_status(m) ==
+              (feasible ? MOI.OPTIMAL : MOI.INFEASIBLE)
+        @test o.model.meta.nvar == 0
+        @test o.model.meta.ncon == 3
+        if feasible
+            @test JuMP.objective_value(m) == 7
+        end
+    end
+end
+
 end
