@@ -2,22 +2,22 @@
 # factorized with a MadNLP linear solver. The first `npositive` rows are the
 # free variables with a positive semidefinite diagonal block; the other rows
 # have a negative semidefinite one. Only the lower triangle is stored. The
-# first `nregularized` rows, the free variables and the equalities, have a
-# diagonal block that may be singular so they are regularized.
+# first rows, the free variables and the equalities, have a diagonal block that
+# may be singular so they are regularized.
 mutable struct SparseKKTSystem{T,LS}
     matrix::SparseArrays.SparseMatrixCSC{T,Int32}
     # Same pattern as `matrix`, with the index of each entry in `matrix.nzval`
     positions::SparseArrays.SparseMatrixCSC{Int,Int32}
     diagonal::Vector{Int}
     npositive::Int
-    nregularized::Int
     linear_solver::LS
     rhs::Vector{T}
     scale::Vector{T}
     saved_rhs::Vector{T}
     refinement::Vector{T}
     trial::Vector{T}
-    regularization::T
+    initial_regularization::Vector{T}
+    regularization::Vector{T}           # of the last factorization
 end
 
 # `rows[k] ≥ cols[k]` are the structural nonzeros below the diagonal; the
@@ -27,7 +27,7 @@ function SparseKKTSystem{T}(
     cols::Vector{Int},
     n::Integer,
     npositive::Integer,
-    nregularized::Integer,
+    regularization::Vector{T},
     linear_solver::Type,
     options::NamedTuple,
 ) where {T}
@@ -59,15 +59,23 @@ function SparseKKTSystem{T}(
         positions,
         diagonal,
         Int(npositive),
-        Int(nregularized),
         MadNLP.create_linear_solver(linear_solver, matrix; opt),
         vector(),
         ones(T, n),
         vector(),
         vector(),
         vector(),
-        zero(T),
+        regularization,
+        zero(regularization),
     )
+end
+
+# Regularization of the `m` free variables and of the `p` equalities.
+function _regularization(component, ::Type{T}, m, p, default) where {T}
+    return T[
+        fill(something(component.regularization, default), m)
+        fill(something(component.equality_regularization, sqrt(eps(T))), p)
+    ]
 end
 
 # Index in `matrix.nzval` of the entry `(i, j)`, or 0 if it is not stored.
@@ -109,21 +117,25 @@ function equilibrate!(sys::SparseKKTSystem{T}; iterations = 10) where {T}
     return
 end
 
-# Factorizes with an increasing regularization of the `nregularized` rows until
-# the factorization succeeds with the inertia of a quasi-definite matrix. The
-# first one is positive because linear solvers may not detect that the matrix is
-# singular. Its effect is corrected by the iterative refinement of `solve!`.
+# Factorizes with an increasing regularization until the factorization succeeds
+# with the inertia of a quasi-definite matrix. The first one is given by the
+# options of the component. It should be large enough for the matrix not to be
+# singular since linear solvers may not detect it but small enough for the
+# iterative refinement of `solve!` to correct its effect.
 function factorize!(sys::SparseKKTSystem{T}, opt::MadSDPOptions) where {T}
-    sys.regularization = zero(T)
+    fill!(sys.regularization, zero(T))
     n, npositive = length(sys.diagonal), sys.npositive
-    regularization = max(sqrt(eps(T)), opt.regularize_schur)
-    for _ in 1:(opt.max_schur_reg)
-        for i in 1:sys.nregularized
+    for attempt in 1:(opt.max_schur_reg)
+        for (i, old) in enumerate(sys.regularization)
+            new = if attempt == 1
+                sys.initial_regularization[i]
+            else
+                max(eps(T), 10old)
+            end
             sys.matrix.nzval[sys.diagonal[i]] +=
-                (i <= npositive ? 1 : -1) *
-                (regularization - sys.regularization)
+                (i <= npositive ? 1 : -1) * (new - old)
+            sys.regularization[i] = new
         end
-        sys.regularization = regularization
         MadNLP.factorize!(sys.linear_solver)
         if MadNLP.is_factorized(sys.linear_solver) && (
             !MadNLP.is_inertia(sys.linear_solver) ||
@@ -131,7 +143,6 @@ function factorize!(sys::SparseKKTSystem{T}, opt::MadSDPOptions) where {T}
         )
             return true
         end
-        regularization *= 10
     end
     return false
 end
@@ -146,9 +157,9 @@ function _residual!(sys::SparseKKTSystem, x)
         -1,
         true,
     )
-    for i in 1:sys.nregularized
+    for (i, regularization) in enumerate(sys.regularization)
         sys.refinement[i] +=
-            (i <= sys.npositive ? 1 : -1) * sys.regularization * x[i]
+            (i <= sys.npositive ? 1 : -1) * regularization * x[i]
     end
     return maximum(
         abs(sys.refinement[i] / sys.scale[i]) for i in eachindex(x);

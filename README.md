@@ -81,7 +81,7 @@ Common options are:
 | `max_iter` | `100` | Maximum number of iterations. |
 | `max_wall_time` | `3600.0` | Time limit in seconds. |
 | `mu_min` | `1e-14` | Minimum barrier parameter for `PrimalDual`; reaching it without convergence stops with a small-step status. |
-| `regularize_schur` | `1e-12` | Initial regularization for the normal-matrix Schur solvers; unused by `QRSchur`. |
+| `regularize_schur` | `1e-12` | Initial regularization for the normal-matrix Schur solvers; unused by `QRSchur`, `RootKKT` and `AugmentedKKT`. |
 | `max_schur_reg` | `8` | Maximum number of regularization attempts. |
 | `dense_condition` | `LowRankOpt.default_dense_condition()` | Condition selecting the constraint matrices whose Schur complement contribution uses dense products, see `LowRankOpt.DenseCandidate`. |
 
@@ -118,6 +118,8 @@ The `direction`, `step`, and `centering` options configure the default `PrimalDu
 `ScaledIdentity()` chooses an initial scale from the problem data. Use `ScaledIdentity(scale)` to choose it explicitly: PSD primal and dual slack blocks start at `scale * I`, nonnegative scalar variables and their dual slacks start at `scale`, and equality multipliers start at zero. The scale must be finite and strictly positive. This controls the starting point, not the scaling of the problem itself.
 
 `RootKKT()` and `AugmentedKKT()` solve sparse augmented KKT systems with MadNLP's linear solvers, `MadNLP.MumpsSolver` by default, selected with the `linear_solver` keyword. They keep equality constraints outside the barrier with free multipliers. `RootKKT()` also handles second-order cones natively with Nesterov–Todd scaling. `RootKKT(cone_hessian = true)` uses the NT Hessian of a PSD block instead of its square root when it is sparser. See [docs/conic_models.md](docs/conic_models.md) for the details.
+
+`RootKKT()` and `AugmentedKKT()` regularize the free variables by the `regularization` keyword, by default `√eps` for `RootKKT` and `eps` for `AugmentedKKT`, and the equalities by `equality_regularization`, by default `√eps`. For instance, `MadSDP.RootKKT(regularization = 1e-12, equality_regularization = 1e-12)`. The best values depend on the problem. If they are too small, a nearly singular system gives useless directions and MUMPS can be much slower. If they are too large, iterative refinement cannot correct their effect. In both cases, the steps can stall.
 
 `MadNLPSchur()` defaults to `MadNLP.LapackCPUSolver`. Pass another MadNLP linear solver to select a different factorization backend.
 

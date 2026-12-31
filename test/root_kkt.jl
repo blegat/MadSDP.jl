@@ -1,6 +1,7 @@
 module TestRootKKT
 using Test, LinearAlgebra, SparseArrays
 import JuMP
+import LowRankOpt as LRO
 import MadSDP
 import MadNLP
 import NLPModels
@@ -60,7 +61,7 @@ end
             [1, 2, 2, 1],
             5,
             2,
-            4,
+            zeros(T, 4),
             MadNLP.LapackCPUSolver,
             NamedTuple(),
         )
@@ -75,6 +76,51 @@ end
         scaled = Symmetric(Matrix(sys.matrix), :L)
         @test all(x -> 1 / 2 <= x <= 2, maximum(abs, scaled, dims = 2))
     end
+end
+@testset "Regularization" begin
+    for S in (MadSDP.RootKKT, MadSDP.AugmentedKKT), T in (Float32, Float64)
+        model = LRO.Model(
+            [sparse(Matrix{T}(I, 2, 2))],
+            reshape([sparse(T[0 1; 1 0])], 1, 1),
+            T[1],
+            spzeros(T, 0),
+            spzeros(T, 1, 0),
+            [2];
+            d_eq = sparsevec(T[0]),
+            C_eq = sparse(ones(T, 1, 1)),
+        )
+        free = S == MadSDP.RootKKT ? sqrt(eps(T)) : eps(T)
+        for (schur, expected) in (
+            S() => [free, sqrt(eps(T))],
+            S(regularization = 0.5) => [0.5, sqrt(eps(T))],
+            S(equality_regularization = 0.5) => [free, 0.5],
+        )
+            workspace =
+                LRO.ModelWorkspace(model; schur = false, dense_columns = true)
+            ws = MadSDP.schur_workspace(schur, T, 1, workspace)
+            @test ws.system.initial_regularization == T.(expected)
+        end
+        for regularization in (-1, Inf, NaN)
+            @test_throws ArgumentError S(; regularization)
+            @test_throws ArgumentError S(;
+                equality_regularization = regularization,
+            )
+        end
+    end
+    # The matrix is singular so the regularization grows from zero to `eps`.
+    sys = MadSDP.SparseKKTSystem{Float64}(
+        [2],
+        [1],
+        2,
+        1,
+        zeros(2),
+        MadNLP.LapackCPUSolver,
+        NamedTuple(),
+    )
+    fill!(sys.matrix.nzval, 0)
+    @test MadSDP.factorize!(sys, MadSDP.MadSDPOptions{Float64}())
+    @test sys.regularization == [eps(), eps()]
+    @test diag(sys.matrix) == [eps(), -eps()]
 end
 @testset "Dependent equalities" begin
     for cone_hessian in (false, true)
