@@ -195,7 +195,8 @@ end
         [1.0, 1.0],
     )
     @testset "$direction $step $centering" for direction in (NT(), HKM()),
-        step in (EigenStep(), CholeskyBacktrack()),
+        step in
+        (EigenStep(), EigenStep(0.99; τ_min = 0.9), CholeskyBacktrack()),
         centering in (Mehrotra(), AdaptiveMu())
 
         for (model, expected) in ((maxcut, 18.0), (mixed, -1.0))
@@ -251,7 +252,8 @@ end
     @testset "no allocation per iteration" begin
         @testset "$direction $step $centering $schur" for direction in
                                                           (NT(), HKM()),
-            step in (EigenStep(), CholeskyBacktrack()),
+            step in
+            (EigenStep(), EigenStep(0.99; τ_min = 0.9), CholeskyBacktrack()),
             centering in (Mehrotra(), AdaptiveMu()),
             schur in (DenseCholesky(), MadNLPSchur())
 

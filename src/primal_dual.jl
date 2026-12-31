@@ -118,7 +118,8 @@ function iterate!(solver::MadSDPSolver{T}, a::PrimalDual, c::Mehrotra) where {T}
     correction!(solver)
     # Corrector
     _solve_directions!(solver, σ * μ, true)
-    α, β = step_lengths(a.step, solver)
+    step = corrector_step(a.step, min(α_aff, β_aff))
+    α, β = step_lengths(step, solver)
     _take_step!(solver, α, β)
     return
 end

@@ -134,7 +134,7 @@ implements
 abstract type AbstractStepLength end
 
 """
-    EigenStep(τ = 0.95; dense_size = 32)
+    EigenStep(τ = 0.95; τ_min = τ, dense_size = 32)
 
 Takes the fraction `τ` of the maximal step keeping `X` and `S` positive
 definite, computed from the smallest eigenvalue of `L⁻¹ ΔX L⁻ᵀ` where
@@ -144,12 +144,32 @@ the eigenvalue is estimated by `LowRankOpt.lanczos_eigmin!` with products by
 `L⁻¹ ΔX L⁻ᵀ`, without forming it. The dense computation is exact and faster
 for small blocks; the default threshold is well below the size at which
 Lanczos becomes faster on a desktop computer, between 64 and 128.
+
+If `τ_min < τ`, the corrector of [`Mehrotra`](@ref) takes instead the fraction
+`τ_min + (τ - τ_min) * α` where `α` is the smallest of the two step lengths of
+the predictor, so it only gets close to the boundary if the predictor is
+accurate. SDPT3 uses `EigenStep(0.99; τ_min = 0.9)`.
 """
 struct EigenStep{T} <: AbstractStepLength
     τ::T
+    τ_min::T
     dense_size::Int
 end
-EigenStep(τ = 0.95; dense_size::Integer = 32) = EigenStep(τ, Int(dense_size))
+function EigenStep(τ = 0.95; τ_min = τ, dense_size::Integer = 32)
+    return EigenStep(promote(τ, τ_min)..., Int(dense_size))
+end
+
+"""
+    corrector_step(step::AbstractStepLength, α)
+
+Step-length rule of the corrector given the smallest step length `α` of the
+predictor. It is `step` by default.
+"""
+corrector_step(step::AbstractStepLength, _) = step
+function corrector_step(s::EigenStep, α)
+    τ = s.τ_min + (s.τ - s.τ_min) * α
+    return EigenStep(τ; dense_size = s.dense_size)
+end
 
 """
     CholeskyBacktrack(shrink = 0.8, boundary = 0.95)
