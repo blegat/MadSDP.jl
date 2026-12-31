@@ -175,6 +175,13 @@ end
     @test isapprox(primal_obj(solver), 4.0; atol = 1e-4)
 end
 
+const CENTERINGS = (
+    Mehrotra(),
+    Mehrotra(; corrections = 2),
+    Mehrotra(2; scale_residuals = true),
+    AdaptiveMu(),
+)
+
 # Every combination of the components on the problems above.
 @testset "components" begin
     W = Float64[
@@ -197,7 +204,7 @@ end
     @testset "$direction $step $centering" for direction in (NT(), HKM()),
         step in
         (EigenStep(), EigenStep(0.99; τ_min = 0.9), CholeskyBacktrack()),
-        centering in (Mehrotra(), AdaptiveMu())
+        centering in CENTERINGS
 
         for (model, expected) in ((maxcut, 18.0), (mixed, -1.0))
             solver =
@@ -241,6 +248,21 @@ end
         @test solver.status == MadNLP.SOLVE_SUCCEEDED
         @test isapprox(primal_obj(solver), -1.0; atol = 1e-5)
     end
+    @testset "Direction restored after a rejected correction" begin
+        centering = Mehrotra(; corrections = 1)
+        solver = MadSDPSolver(mixed; centering)
+        MadSDP.initialize!(solver)
+        MadSDP.iterate!(solver)
+        b = only(solver.blocks)
+        directions =
+            (b.work.delX, b.work.delS, solver.dely, solver.delx, solver.delz)
+        expected = map(copy, directions)
+        @test all(!iszero, expected)
+        MadSDP._foldl_directions(MadSDP._save!, solver)
+        foreach(v -> fill!(v, 0), directions)
+        MadSDP._foldl_directions(MadSDP._restore!, solver)
+        @test directions == expected
+    end
     # Measured in a function as `@allocated` at global scope also counts the
     # boxing of the global variables.
     function iteration_allocations(solver)
@@ -254,7 +276,7 @@ end
                                                           (NT(), HKM()),
             step in
             (EigenStep(), EigenStep(0.99; τ_min = 0.9), CholeskyBacktrack()),
-            centering in (Mehrotra(), AdaptiveMu()),
+            centering in CENTERINGS,
             schur in (DenseCholesky(), MadNLPSchur())
 
             for model in (maxcut, mixed)

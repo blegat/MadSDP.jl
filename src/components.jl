@@ -196,17 +196,37 @@ per iteration. A subtype `C` implements `iterate!(solver, C)` and
 abstract type AbstractCentering end
 
 """
-    Mehrotra(σ_exponent = 3)
+    Mehrotra(σ_exponent = 3; corrections = 0, scale_residuals = false)
 
 Mehrotra predictor-corrector: an affine-scaling predictor gives the
 centering parameter `σ = (μ_aff / μ)^σ_exponent` and a second-order
 correction for the corrector. Two linear solves per iteration with the same
 factorization.
+
+As long as the smallest step length of the corrector is below `0.9`, the
+second-order correction is computed again from the direction of the corrector,
+at most `corrections` times. The new direction is only kept if it increases the
+smallest step length by at least `0.01`. Each of these corrections costs one
+more linear solve with the same factorization, so it is useful if it is cheap
+compared to the factorization.
+
+With `scale_residuals`, the corrector only eliminates a fraction `1 - σ` of the
+residuals, as Clarabel and CVXOPT do, so that they decrease at the same rate as
+the complementarity. With `σ_exponent = 2`, it can save iterations but it can
+also stall on problems that are difficult to solve accurately.
 """
 struct Mehrotra{T} <: AbstractCentering
     σ_exponent::T
+    corrections::Int
+    scale_residuals::Bool
 end
-Mehrotra() = Mehrotra(3.0)
+function Mehrotra(
+    σ_exponent = 3.0;
+    corrections::Integer = 0,
+    scale_residuals::Bool = false,
+)
+    return Mehrotra(σ_exponent, Int(corrections), scale_residuals)
+end
 
 """
     AdaptiveMu(initial_ratio = 1/4, ratio = 1/2)
