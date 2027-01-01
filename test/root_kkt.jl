@@ -61,7 +61,9 @@ end
             [1, 2, 2, 1],
             5,
             2,
-            zeros(T, 4),
+            4,
+            0,
+            0,
             MadNLP.LapackCPUSolver,
             NamedTuple(),
         )
@@ -89,31 +91,57 @@ end
             d_eq = sparsevec(T[0]),
             C_eq = sparse(ones(T, 1, 1)),
         )
-        free = S == MadSDP.RootKKT ? sqrt(eps(T)) : eps(T)
-        for (schur, expected) in (
-            S() => [free, sqrt(eps(T))],
-            S(regularization = 0.5) => [0.5, sqrt(eps(T))],
-            S(equality_regularization = 0.5) => [free, 0.5],
-        )
+        function regularization(; kws...)
             workspace =
                 LRO.ModelWorkspace(model; schur = false, dense_columns = true)
-            ws = MadSDP.schur_workspace(schur, T, 1, workspace)
-            @test ws.system.initial_regularization == T.(expected)
+            sys = MadSDP.schur_workspace(S(; kws...), T, 1, workspace).system
+            return sys.initial_regularization, sys.hessian_regularization
         end
-        for regularization in (-1, Inf, NaN)
-            @test_throws ArgumentError S(; regularization)
-            @test_throws ArgumentError S(;
-                equality_regularization = regularization,
-            )
+        if S == MadSDP.RootKKT
+            @test regularization() == (sqrt(eps(T)), sqrt(eps(T)))
+            @test regularization(regularization = 0.5) == (0.5, 0.5)
+        else
+            @test regularization() == (sqrt(eps(T)), eps(T))
+            @test regularization(regularization = 0.5) == (0.5, eps(T))
+            @test regularization(hessian_regularization = 0.5) ==
+                  (sqrt(eps(T)), 0.5)
+        end
+        for value in (-1, Inf, NaN)
+            @test_throws ArgumentError S(regularization = value)
         end
     end
+    for value in (-1, Inf, NaN)
+        @test_throws ArgumentError MadSDP.AugmentedKKT(
+            hessian_regularization = value,
+        )
+    end
+    # The free variable 2 and the equality 3 have a zero diagonal.
+    sys = MadSDP.SparseKKTSystem{Float64}(
+        [3, 3],
+        [1, 2],
+        3,
+        2,
+        3,
+        1e-4,
+        1e-6,
+        MadNLP.LapackCPUSolver,
+        NamedTuple(),
+    )
+    fill!(sys.matrix.nzval, 0)
+    sys.matrix.nzval[MadSDP.position(sys, 1, 1)] = 1
+    sys.matrix.nzval[MadSDP.position(sys, 3, 2)] = 1
+    @test MadSDP.factorize!(sys, MadSDP.MadSDPOptions{Float64}())
+    @test sys.regularization == [1e-6, 1e-4, 1e-4]
+    @test diag(sys.matrix) == [1 + 1e-6, 1e-4, -1e-4]
     # The matrix is singular so the regularization grows from zero to `eps`.
     sys = MadSDP.SparseKKTSystem{Float64}(
         [2],
         [1],
         2,
         1,
-        zeros(2),
+        2,
+        0,
+        0,
         MadNLP.LapackCPUSolver,
         NamedTuple(),
     )

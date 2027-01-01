@@ -134,12 +134,16 @@ function schur_workspace(
         push!(rows, m + k)
         push!(cols, E.rowval[p])
     end
+    # The free variables and the equalities all have a zero diagonal.
+    regularization = something(component.regularization, sqrt(eps(T)))
     system = SparseKKTSystem{T}(
         rows,
         cols,
         scalar_offset + size(C, 2),
         m,
-        _regularization(component, T, m, size(E, 2), sqrt(eps(T))),
+        m + size(E, 2),
+        regularization,
+        regularization,
         component.linear_solver,
         component.options,
     )
