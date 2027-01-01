@@ -8,9 +8,13 @@ import NLPModels
 import MathOptInterface as MOI
 
 @testset "Bridged scalar inequalities" begin
-    for upper in (false, true), interval in (false, true)
+    for upper in (false, true),
+        interval in (false, true),
+        schur in (MadSDP.RootKKT(), MadSDP.DenseCholesky())
+
         m = JuMP.Model(MadSDP.Optimizer)
         JuMP.set_silent(m)
+        JuMP.set_attribute(m, "schur", schur)
         JuMP.@variable(m, x)
         c = if interval
             JuMP.@constraint(m, 1 <= 2x+3 <= 7)
@@ -33,7 +37,6 @@ import MathOptInterface as MOI
         @test opt.model.meta.ncon == (interval ? 2 : 1)
         @test all(iszero, opt.model.meta.lcon)
         @test all(==(Inf), opt.model.meta.ucon)
-        @test opt.solver.inner.schur isa MadSDP.RootKKTWorkspace
         @test norm(
             NLPModels.grad(opt.model, opt.solver.stats.solution) +
             NLPModels.jtprod(
