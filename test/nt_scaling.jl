@@ -56,6 +56,17 @@ end
     end
 end
 
+@testset "Fraction of the corrector step" begin
+    step = MadSDP.EigenStep(0.99; τ_min = 0.9, dense_size = 8)
+    @test MadSDP.corrector_step(step, 0.0).τ ≈ 0.9
+    @test MadSDP.corrector_step(step, 0.5).τ ≈ 0.945
+    @test MadSDP.corrector_step(step, 1.0).τ ≈ 0.99
+    @test MadSDP.corrector_step(step, 0.5).dense_size == 8
+    for step in (MadSDP.EigenStep(0.98), MadSDP.CholeskyBacktrack())
+        @test MadSDP.corrector_step(step, 0.5) == step
+    end
+end
+
 # The eigenvalue is only computed for the blocks restricting the step.
 @testset "Screened steps with $(nameof(typeof(schur)))" for schur in (
     MadSDP.AugmentedKKT(),

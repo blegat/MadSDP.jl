@@ -106,8 +106,8 @@ The available components are:
 | --- | --- | --- |
 | `algorithm` | `MadSDP.PrimalDual()` | `MadSDP.DualCentering()` |
 | `direction` | `MadSDP.NT()` (Nesterov–Todd) | `MadSDP.HKM()` |
-| `step` | `MadSDP.EigenStep()` | `MadSDP.CholeskyBacktrack()` |
-| `centering` | `MadSDP.Mehrotra()` | `MadSDP.AdaptiveMu()` |
+| `step` | `MadSDP.EigenStep()` | `MadSDP.EigenStep(τ; τ_min)`, `MadSDP.CholeskyBacktrack()` |
+| `centering` | `MadSDP.Mehrotra()` | `MadSDP.Mehrotra(σ_exponent; corrections, scale_residuals)`, `MadSDP.AdaptiveMu()` |
 | `initial_point` | `MadSDP.ScaledIdentity()` for `PrimalDual` | `MadSDP.ScaledIdentity(scale)`, `MadSDP.DualShift()`, `MadSDP.InitialPoint(X, y; x)` |
 | `schur` | `MadSDP.RootKKT()` for `NT()`, `MadSDP.AugmentedKKT()` for `HKM()`, `MadSDP.DenseCholesky()` for `DualCentering` | `MadSDP.RootKKT(cone_hessian = true)`, `MadSDP.DenseCholesky()`, `MadSDP.MadNLPSchur(linear_solver)`, `MadSDP.QRSchur()` |
 

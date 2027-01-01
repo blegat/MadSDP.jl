@@ -62,11 +62,16 @@ end
 
 @testset "Native SOC and rotated SOC solves" begin
     for rotated in (false, true),
-        step in (MadSDP.EigenStep(), MadSDP.CholeskyBacktrack())
+        step in (MadSDP.EigenStep(), MadSDP.CholeskyBacktrack()),
+        centering in (
+            MadSDP.Mehrotra(),
+            MadSDP.Mehrotra(; corrections = 2, scale_residuals = true),
+        )
 
         m = JuMP.Model(MadSDP.Optimizer)
         JuMP.set_silent(m)
         JuMP.set_attribute(m, "step", step)
+        JuMP.set_attribute(m, "centering", centering)
         JuMP.set_attribute(m, "tol", 1e-10)
         JuMP.@variable(m, t)
         constraint = if rotated

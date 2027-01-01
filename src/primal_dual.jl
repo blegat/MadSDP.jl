@@ -1,13 +1,18 @@
 # The primal-dual path-following algorithm `PrimalDual`, see also `step.jl`
 # and `directions.jl`.
 
-algorithm_state(::PrimalDual, ::Type, _) = nothing
+# Directions saved by the corrections of `Mehrotra`
+algorithm_state(::PrimalDual, ::Type{T}, _) where {T} = T[]
 
 default_initial_point(::PrimalDual) = ScaledIdentity()
 
 schur_scaling(::PrimalDual, b::SDPBlock) = schur_scaling(b.work.dir, b)
 
-function initialize_centering!(solver, ::Mehrotra)
+function initialize_centering!(solver, c::Mehrotra)
+    if c.corrections > 0
+        count(_, offset, v) = offset + length(v)
+        resize!(solver.state, _foldl_directions(count, solver))
+    end
     solver.mu = total_complementarity(solver) / max(_barrier_dim(solver), 1)
     return
 end
@@ -104,6 +109,48 @@ end
 
 iterate!(solver::MadSDPSolver, a::PrimalDual) = iterate!(solver, a, a.centering)
 
+# The residuals are recomputed after the step.
+function _scale_residuals!(solver, scale)
+    solver.Rp .*= scale
+    solver.Rd_lin .*= scale
+    solver.equality.residual .*= scale
+    for b in solver.blocks
+        b.Rd .*= scale
+    end
+    for b in solver.soc
+        b.Rd .*= scale
+    end
+    return
+end
+
+# Calls `offset = f(solver.state, offset, v)` for each array `v` of the
+# directions, starting with a zero `offset`, and returns the last one.
+function _foldl_directions(f::F, solver) where {F}
+    saved, offset = solver.state, 0
+    for b in solver.blocks
+        offset = f(saved, offset, b.work.delX)
+        offset = f(saved, offset, b.work.delS)
+    end
+    for b in solver.soc
+        offset = f(saved, offset, b.delX)
+        offset = f(saved, offset, b.delS)
+    end
+    offset = f(saved, offset, solver.dely)
+    offset = f(saved, offset, solver.delx)
+    offset = f(saved, offset, solver.delz)
+    return f(saved, offset, solver.equality.delta_eta)
+end
+
+function _save!(saved, offset, v)
+    copyto!(saved, offset + 1, v, 1, length(v))
+    return offset + length(v)
+end
+
+function _restore!(saved, offset, v)
+    copyto!(v, 1, saved, offset + 1, length(v))
+    return offset + length(v)
+end
+
 # One Mehrotra predictor-corrector iteration.
 function iterate!(solver::MadSDPSolver{T}, a::PrimalDual, c::Mehrotra) where {T}
     _start_iteration!(solver, a) || return
@@ -116,9 +163,27 @@ function iterate!(solver::MadSDPSolver{T}, a::PrimalDual, c::Mehrotra) where {T}
     σ = clamp((μ_aff / max(μ, eps(T)))^T(c.σ_exponent), T(1e-8), one(T))
     solver.sigma = σ
     correction!(solver)
+    if c.scale_residuals
+        _scale_residuals!(solver, 1 - σ)
+    end
     # Corrector
     _solve_directions!(solver, σ * μ, true)
-    α, β = step_lengths(a.step, solver)
+    step = corrector_step(a.step, min(α_aff, β_aff))
+    α, β = step_lengths(step, solver)
+    for _ in 1:c.corrections
+        if min(α, β) >= T(0.9)
+            break
+        end
+        _foldl_directions(_save!, solver)
+        correction!(solver)
+        _solve_directions!(solver, σ * μ, true)
+        α_new, β_new = step_lengths(step, solver)
+        if !(min(α_new, β_new) >= min(α, β) + T(0.01))
+            _foldl_directions(_restore!, solver)
+            break
+        end
+        α, β = α_new, β_new
+    end
     _take_step!(solver, α, β)
     return
 end
