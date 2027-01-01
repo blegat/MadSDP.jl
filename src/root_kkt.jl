@@ -139,7 +139,7 @@ function schur_workspace(
         cols,
         scalar_offset + size(C, 2),
         m,
-        m + size(E, 2),
+        _regularization(component, T, m, size(E, 2), sqrt(eps(T))),
         component.linear_solver,
         component.options,
     )

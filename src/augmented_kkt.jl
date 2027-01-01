@@ -60,7 +60,7 @@ function schur_workspace(
         cols[lower],
         m + size(E, 2),
         m,
-        m + size(E, 2),
+        _regularization(component, T, m, size(E, 2), eps(T)),
         component.linear_solver,
         component.options,
     )

@@ -323,26 +323,62 @@ MadSDPSolver(model; schur = QRSchur(),
 """
 struct QRSchur <: AbstractSchurSolver end
 
+function _check_regularization(regularization)
+    if !isnothing(regularization) &&
+       !(isfinite(regularization) && regularization >= 0)
+        throw(
+            ArgumentError("The regularization must be finite and nonnegative"),
+        )
+    end
+    return regularization
+end
+
 """
-    AugmentedKKT(; linear_solver = MadNLP.MumpsSolver, options...)
+    AugmentedKKT(;
+        linear_solver = MadNLP.MumpsSolver,
+        regularization = nothing,
+        equality_regularization = nothing,
+        options...,
+    )
 
 Normal equations of the PSD and nonnegative cones with the equality rows of
 the model kept explicit, solved with a sparse symmetric indefinite
 factorization by `linear_solver`, a MadNLP linear solver. The
 remaining keywords are options of `linear_solver`.
+
+In the equilibrated system, the free variables are regularized by
+`regularization`, `eps(T)` by default, and the equalities by
+`equality_regularization`, `√eps(T)` by default. The steps stall if
+`regularization` is much larger than the smallest eigenvalues of the normal
+equations. The block of the equalities is zero so it hides no small eigenvalue
+but the system is singular if the equalities are linearly dependent.
 """
 struct AugmentedKKT <: AbstractSchurSolver
     linear_solver::Type
+    regularization::Union{Nothing,Float64}
+    equality_regularization::Union{Nothing,Float64}
     options::NamedTuple
 end
-function AugmentedKKT(; linear_solver = MadNLP.MumpsSolver, options...)
-    return AugmentedKKT(linear_solver, NamedTuple(options))
+function AugmentedKKT(;
+    linear_solver = MadNLP.MumpsSolver,
+    regularization = nothing,
+    equality_regularization = nothing,
+    options...,
+)
+    return AugmentedKKT(
+        linear_solver,
+        _check_regularization(regularization),
+        _check_regularization(equality_regularization),
+        NamedTuple(options),
+    )
 end
 
 """
     RootKKT(;
         linear_solver = MadNLP.MumpsSolver,
         cone_hessian = false,
+        regularization = nothing,
+        equality_regularization = nothing,
         options...,
     )
 
@@ -353,16 +389,32 @@ PSD block whose NT Hessian `H` has fewer structural nonzeros contributes
 `[0 Aᵀ; A -H⁻¹]` instead, keeping the sparsity of its coefficients `A`. The
 equality rows of the model are kept explicit. The remaining keywords are
 options of `linear_solver`.
+
+In the equilibrated system, the free variables are regularized by
+`regularization` and the equalities by `equality_regularization`, both `√eps(T)`
+by default. Unlike for `AugmentedKKT`, the block of the free variables is zero so
+it hides no small eigenvalue. With much smaller values, the factorization by
+MUMPS can be a lot slower.
 """
 struct RootKKT <: AbstractSchurSolver
     linear_solver::Type
     cone_hessian::Bool
+    regularization::Union{Nothing,Float64}
+    equality_regularization::Union{Nothing,Float64}
     options::NamedTuple
 end
 function RootKKT(;
     linear_solver = MadNLP.MumpsSolver,
     cone_hessian = false,
+    regularization = nothing,
+    equality_regularization = nothing,
     options...,
 )
-    return RootKKT(linear_solver, cone_hessian, NamedTuple(options))
+    return RootKKT(
+        linear_solver,
+        cone_hessian,
+        _check_regularization(regularization),
+        _check_regularization(equality_regularization),
+        NamedTuple(options),
+    )
 end
