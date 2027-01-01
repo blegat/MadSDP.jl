@@ -60,6 +60,50 @@ function _default_schur(algorithm, direction)
     return direction isa NT ? RootKKT() : AugmentedKKT()
 end
 
+# Once the data is known, the default of NT is `DenseCholesky` if factorizing the
+# dense Schur complement is not much more expensive than `RootKKT`.
+function _default_schur(algorithm, direction, model::LRO.Model)
+    schur = _default_schur(algorithm, direction)
+    if schur isa RootKKT &&
+       iszero(length(model.d_eq)) &&
+       iszero(LRO.num_second_order_cones(model)) &&
+       _dense_cost(model) < 2 * _root_cost(model)
+        return DenseCholesky()
+    end
+    return schur
+end
+
+_dense_cost(model::LRO.Model) = Float64(model.meta.nvar)^3 / 3
+
+# Estimate of the number of operations to scale the coefficients of each cone and
+# to eliminate its rows from the KKT system.
+function _root_cost(model::LRO.Model)
+    num_scalars = length(model.d_lin)
+    scalars = zeros(Int, num_scalars)
+    matrices = zeros(Int, LRO.num_matrices(model))
+    rows = SparseArrays.rowvals(model.jacobian)
+    # Number of variables in each cone
+    for j in axes(model.jacobian, 2)
+        last_block = 0
+        for k in SparseArrays.nzrange(model.jacobian, j)
+            if rows[k] <= num_scalars
+                scalars[rows[k]] += 1
+            elseif iszero(last_block) ||
+                   rows[k] > model.dim.offsets[last_block+1]
+                # The rows are sorted
+                last_block = searchsortedlast(model.dim.offsets, rows[k] - 1)
+                matrices[last_block] += 1
+            end
+        end
+    end
+    cost = sum(abs2, scalars; init = 0.0)
+    for i in eachindex(matrices)
+        d = LRO.side_dimension(model, LRO.MatrixIndex(i))
+        cost += matrices[i]^2 * (d * (d + 1) / 2) + 4.0 * matrices[i] * d^3
+    end
+    return cost
+end
+
 """
     MadSDPSolver(
         model::LRO.Model;
@@ -76,8 +120,11 @@ end
 Interior-point solver for the problem encoded in `model`, assembled from
 the given components. The keyword arguments `direction`, `step` and
 `centering` configure the default [`PrimalDual`](@ref) algorithm and are
-ignored if `algorithm` is given. The default Schur component is `RootKKT()`
-for NT, `AugmentedKKT()` for HKM, and `DenseCholesky()` for `DualCentering`.
+ignored if `algorithm` is given. The default Schur component is `AugmentedKKT()`
+for HKM and `DenseCholesky()` for `DualCentering`. For NT, it is `RootKKT()` if the
+model has equality constraints or second-order cones, or if the estimated cost of
+its factorization is less than half the one of the dense Schur complement, and
+`DenseCholesky()` otherwise.
 The `dense_condition` selects the constraint matrices whose Schur complement
 contribution uses dense products, see `LRO.ModelWorkspace`. The remaining
 keyword arguments are the fields of [`MadSDPOptions`](@ref).
@@ -113,7 +160,7 @@ function MadSDPSolver(
     opt = MadSDPOptions{T}(; options...)
     model = input isa LRO.ModelWorkspace ? input.model : input
     if isnothing(schur)
-        schur = _default_schur(algorithm, direction)
+        schur = _default_schur(algorithm, direction, model)
     end
     _check_cones(model, schur)
     workspace = LRO.ModelWorkspace(

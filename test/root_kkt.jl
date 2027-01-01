@@ -206,4 +206,59 @@ end
         @test -Symmetric(matrix, :L)*vector ≈ expected
     end
 end
+
+# `num_blocks` PSD blocks of side dimension 2 with `x[i]` on the diagonal of two
+# consecutive blocks.
+function _chain(num_blocks)
+    model = JuMP.Model(MadSDP.Optimizer)
+    JuMP.set_silent(model)
+    JuMP.@variable(model, x[1:(num_blocks+1)])
+    for i in 1:num_blocks
+        JuMP.@constraint(
+            model,
+            Symmetric([x[i] 1; 1 x[i+1]]) in JuMP.PSDCone(),
+        )
+    end
+    JuMP.@objective(model, Min, sum(x))
+    return model
+end
+
+_schur(model) = JuMP.unsafe_backend(model).solver.inner.schur
+
+@testset "Default Schur component" begin
+    # One dense block
+    model = _chain(1)
+    JuMP.optimize!(model)
+    @test JuMP.termination_status(model) == MOI.OPTIMAL
+    @test JuMP.objective_value(model) ≈ 2 atol=1e-6
+    @test _schur(model) isa MadSDP.DenseCholeskyWorkspace
+    lro = JuMP.unsafe_backend(model).model
+    @test MadSDP._dense_cost(lro) ≈ 2^3 / 3
+    # 2 variables in a block of side dimension 2
+    @test MadSDP._root_cost(lro) ≈ 2^2 * 3 + 4 * 2 * 2^3
+    # The number of variables is large compared to the number in each block
+    model = _chain(40)
+    JuMP.@constraint(model, JuMP.all_variables(model)[1:2] .>= 0)
+    JuMP.@constraint(model, sum(JuMP.all_variables(model)[1:3]) >= 0)
+    JuMP.optimize!(model)
+    @test JuMP.termination_status(model) == MOI.OPTIMAL
+    @test _schur(model) isa MadSDP.RootKKTWorkspace
+    lro = JuMP.unsafe_backend(model).model
+    @test MadSDP._root_cost(lro) ≈ 1 + 1 + 3^2 + 40 * (2^2 * 3 + 4 * 2 * 2^3)
+    # `DenseCholesky` does not support equalities and second-order cones
+    model = _chain(1)
+    JuMP.@constraint(model, sum(JuMP.all_variables(model)) == 3)
+    JuMP.optimize!(model)
+    @test JuMP.termination_status(model) == MOI.OPTIMAL
+    @test _schur(model) isa MadSDP.RootKKTWorkspace
+    model = _chain(1)
+    JuMP.@constraint(
+        model,
+        [3; JuMP.all_variables(model)] in JuMP.SecondOrderCone(),
+    )
+    JuMP.optimize!(model)
+    @test JuMP.termination_status(model) == MOI.OPTIMAL
+    @test _schur(model) isa MadSDP.RootKKTWorkspace
+end
+
 end
