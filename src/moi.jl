@@ -65,7 +65,7 @@ function LRO.support_cone(::Type{Solver}, S)
 end
 function LRO.support_cone(
     ::Type{<:Union{RootKKT,AugmentedKKT}},
-    ::Type{<:Union{MOI.Zeros,MOI.SecondOrderCone}},
+    ::Type{<:Union{MOI.Zeros,MOI.SecondOrderCone,MOI.RotatedSecondOrderCone}},
 )
     return true
 end

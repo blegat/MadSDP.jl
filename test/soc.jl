@@ -15,12 +15,9 @@ import MathOptInterface as MOI
     MadSDP._soc_inverse!(out, x)
     MadSDP._soc_product!(tmp, x, out)
     @test tmp ≈ [1, 0, 0]
-    for inverse in (false, true)
-        MadSDP._soc_power!(out, x, inverse)
-        MadSDP._soc_product!(tmp, out, out)
-        expected = inverse ? MadSDP._soc_inverse!(zeros(3), x) : x
-        @test tmp ≈ expected
-    end
+    MadSDP._soc_sqrt!(out, x, sqrt(MadSDP._soc_det(x)))
+    MadSDP._soc_product!(tmp, out, out)
+    @test tmp ≈ x
     model = LRO.Model(
         Matrix{Float64}[],
         (),
@@ -40,8 +37,8 @@ import MathOptInterface as MOI
     b.S .= y
     @test MadSDP.prepare_soc!(b)
     @test b.G*b.G*b.S ≈ b.X
-    @test b.Gi*b.X ≈ b.G*b.S
-    @test b.G*b.Gi ≈ I(3)
+    @test b.F*b.X ≈ b.G*b.S
+    @test b.G*b.F' ≈ I(3)
     @test dot(b.lambda, b.lambda) ≈ dot(b.X, b.S)
     b = MadSDP.SOCBlock(model, LRO.SOCIndex(1), MadSDP.HKM())
     b.X .= x
@@ -77,22 +74,105 @@ import MathOptInterface as MOI
     end
 end
 
+function _rotated_block(direction, dimension = 3)
+    model = LRO.Model(
+        Matrix{Float64}[],
+        (),
+        [-1.0],
+        spzeros(0),
+        spzeros(1, 0),
+        Int[],
+    )
+    LRO.append_second_order_constraints!(
+        model,
+        sparse(ones(dimension, 1)),
+        zeros(dimension),
+        [dimension],
+        [true],
+    )
+    standard = LRO.Model(
+        Matrix{Float64}[],
+        (),
+        [-1.0],
+        spzeros(0),
+        spzeros(1, 0),
+        Int[],
+    )
+    LRO.append_second_order_constraints!(
+        standard,
+        sparse(ones(dimension, 1)),
+        zeros(dimension),
+        [dimension],
+    )
+    return MadSDP.SOCBlock.((model, standard), LRO.SOCIndex(1), direction)
+end
+
+@testset "Rotated scaling: $direction" for direction in
+                                           (MadSDP.NT(), MadSDP.HKM())
+    b, s = _rotated_block(Ref(direction), 4)
+    @test b.rotated && !s.rotated
+    b.X .= [3, 1, 0.5, -1]
+    b.S .= [1, 2, 1, 0.5]
+    b.delX .= [-1, 2, 1, 3]
+    b.delS .= [2, -1, 0.5, 1]
+    for f in (:X, :S, :delX, :delS)
+        getfield(s, f) .= LRO.rotate_soc(getfield(b, f))
+    end
+    @test MadSDP._soc_det(b.X, true) ≈ MadSDP._soc_det(s.X)
+    for (x, dx) in ((:X, :delX), (:S, :delS)), sign in (-1, 1)
+        @test MadSDP._soc_max_step(
+            getfield(b, x),
+            sign * getfield(b, dx),
+            true,
+        ) ≈ MadSDP._soc_max_step(getfield(s, x), sign * getfield(s, dx))
+    end
+    @test MadSDP.prepare_soc!(b)
+    @test MadSDP.prepare_soc!(s)
+    @test b.lambda ≈ s.lambda
+    @test b.G * b.S ≈ s.G * s.S
+    @test b.G' * b.G * b.S ≈ b.X
+    MadSDP.soc_correction!.((b, s))
+    @test b.correction ≈ s.correction
+    @test MadSDP._soc_target!(zeros(4), b, 0.1, true) ≈
+          MadSDP._soc_target!(zeros(4), s, 0.1, true)
+    b.X .= [1, 1, 2, 0]
+    @test !MadSDP.prepare_soc!(b)
+end
+
+# The smallest entries are lost to roundoff in standard coordinates.
+@testset "Rotated cone near the boundary: $direction" for direction in (
+    MadSDP.NT(),
+    MadSDP.HKM(),
+)
+    b, s = _rotated_block(Ref(direction))
+    b.X .= [1e-14, 1e6, 0]
+    b.S .= [1, 1e-20, 0]
+    s.S .= LRO.rotate_soc(b.S)
+    @test !MadSDP._soc_interior(s.S)
+    @test MadSDP.prepare_soc!(b)
+    @test b.G' * (b.G * b.S) ≈ b.X rtol = 1e-12
+    @test (b.G'*(b.G*b.S))[1] ≈ b.X[1] rtol = 1e-12
+end
+
 # With `[a b; b c] ↔ ((a + c) / √2, (a - c) / √2, √2 b)`, the PSD and
-# second-order cones and their inner products are the same.
+# second-order cones and their inner products are the same. In rotated
+# coordinates, it is `(a, c, √2 b)`.
 @testset "Same iterates as the isometric 2 × 2 PSD block: $direction" for direction in
                                                                           (
     MadSDP.NT(),
     MadSDP.HKM(),
 )
-    solutions = map((false, true)) do soc
+    solutions = map((nothing, false, true)) do rotated
         m = JuMP.Model(MadSDP.Optimizer)
         JuMP.set_silent(m)
         JuMP.set_attribute(m, "direction", direction)
         JuMP.set_attribute(m, "max_iter", 3)
         JuMP.set_attribute(m, "initial_point", MadSDP.ScaledIdentity(10.0))
         JuMP.@variable(m, x[1:2])
-        if soc
-            r = sqrt(2)
+        r = sqrt(2)
+        if rotated === true
+            JuMP.@constraint(m, [x[1], x[2], r] in MOI.RotatedSecondOrderCone(3))
+        elseif rotated === false
             JuMP.@constraint(
                 m,
                 [(x[1] + x[2]) / r, (x[1] - x[2]) / r, r] in
@@ -105,11 +185,13 @@ end
         JuMP.@objective(m, Min, x[1] + 2x[2])
         JuMP.optimize!(m)
         solver = JuMP.unsafe_backend(m).solver.inner
-        @test length(solver.soc) == Int(soc)
+        @test length(solver.soc) == Int(!isnothing(rotated))
+        @test all(b -> b.rotated == rotated, solver.soc)
         @test solver.iter == 3
         return [solver.y; solver.x; solver.z; solver.mu]
     end
     @test solutions[1] ≈ solutions[2] rtol = 1e-8
+    @test solutions[1] ≈ solutions[3] rtol = 1e-8
 end
 
 @testset "Native SOC and rotated SOC solves" begin
@@ -145,12 +227,8 @@ end
             MOI.VectorAffineFunction{Float64},
             MOI.SecondOrderCone,
         )
-        if rotated
-            @test occursin(
-                "RSOCtoSOCBridge",
-                sprint(JuMP.print_active_bridges, m),
-            )
-        end
+        @test LRO.is_rotated(opt.model, LRO.SOCIndex(1)) == rotated
+        @test !occursin("Bridge", sprint(JuMP.print_active_bridges, m))
         @test isempty(opt.solver.inner.blocks)
         @test opt.model.meta.nvar == 1
         @test norm(

@@ -1,31 +1,93 @@
-# Lorentz-cone Jordan algebra, with e = (1,0,...) and Euclidean pairing.
-# The barrier `-log(x₁² - ‖x₂‖²)` has degree 2, like a 2 × 2 PSD block or two
-# nonnegative scalars. Its central path has s ∘ z = 2μe and dot(s,z) = 2μ.
-function _soc_det(x)
-    return (x[1]-LinearAlgebra.norm(view(x, 2:length(x))))*(
-        x[1]+LinearAlgebra.norm(view(x, 2:length(x)))
+# Second-order cones with the Euclidean pairing. A cone is either the Lorentz
+# cone, in standard coordinates, or `rotated`, i.e., the vectors `(t, u, x)` with
+# `2tu ≥ ‖x‖²`. The orthogonal map
+#     (t, u, x) -> ((t + u) / √2, (t - u) / √2, x)
+# between them loses the smallest of `t` and `u` to roundoff if their
+# magnitudes differ. Hence, the iterates remain in the coordinates of the model
+# and only the scaled vectors, which are well balanced, use standard coordinates.
+#
+# The barrier `-log(det(x))` has degree 2, like a 2 × 2 PSD block or two
+# nonnegative scalars. With the Jordan algebra of unit e = (1,0,...) in standard
+# coordinates, its central path has s ∘ z = 2μe and dot(s,z) = 2μ.
+function _soc_det(x, rotated::Bool = false)
+    n = length(x)
+    if rotated
+        return 2x[1] * x[2] - sum(abs2, view(x, 3:n))
+    end
+    radius = LinearAlgebra.norm(view(x, 2:n))
+    return (x[1] - radius) * (x[1] + radius)
+end
+function _soc_interior(x, rotated::Bool = false)
+    if rotated
+        return x[1] > 0 && x[2] > 0 && _soc_det(x, true) > 0
+    end
+    return x[1] > LinearAlgebra.norm(view(x, 2:length(x)))
+end
+
+# `out = α x + β J y` where `J y = det(y) y⁻¹`
+function _soc_reflect_add!(out, α, x, β, y, rotated::Bool)
+    for i in eachindex(out)
+        out[i] = α * x[i] - β * y[i]
+    end
+    if rotated
+        out[1] = α * x[1] + β * y[2]
+        out[2] = α * x[2] + β * y[1]
+    else
+        out[1] = α * x[1] + β * y[1]
+    end
+    return out
+end
+
+function _soc_inverse!(out, x, rotated::Bool = false)
+    return _soc_reflect_add!(
+        out,
+        false,
+        x,
+        inv(_soc_det(x, rotated)),
+        x,
+        rotated,
     )
 end
-_soc_interior(x) = x[1] > LinearAlgebra.norm(view(x, 2:length(x)))
 
-function _soc_power!(out, x, inverse::Bool)
-    radius = LinearAlgebra.norm(view(x, 2:length(x)))
-    plus, minus = sqrt(x[1]+radius), sqrt(x[1]-radius)
-    out[1] = inverse ? (inv(plus)+inv(minus))/2 : (plus+minus)/2
-    coefficient = inverse ? -inv(plus*minus*(plus+minus)) : inv(plus+minus)
-    for i in 2:length(x)
-        out[i] = coefficient*x[i]
+# Square root of `x` given `root_det = √det(x)`, which is the determinant of `out`
+function _soc_sqrt!(out, x, root_det, rotated::Bool = false)
+    T = eltype(x)
+    half_trace = rotated ? (x[1] + x[2]) / sqrt(T(2)) : x[1]
+    copyto!(out, x)
+    if rotated
+        out[1] += root_det / sqrt(T(2))
+        out[2] += root_det / sqrt(T(2))
+    else
+        out[1] += root_det
     end
+    out ./= sqrt(2 * (half_trace + root_det))
     return out
 end
-function _soc_inverse!(out, x)
-    determinant = _soc_det(x)
-    out[1] = x[1]/determinant
-    for i in 2:length(x)
-        out[i] = -x[i]/determinant
+
+# Quadratic representation `P(w) = 2wwᵀ - det(w) J` from the coordinates of `w`
+# to standard coordinates
+function _soc_quadratic_matrix!(matrix, w, determinant, rotated::Bool = false)
+    for j in eachindex(w), i in eachindex(w)
+        matrix[i, j] = 2w[i] * w[j]
     end
-    return out
+    for i in 2:length(w)
+        matrix[i, i] += determinant
+    end
+    if rotated
+        # Without the cancellation of `2w[1] * w[2] - determinant`
+        matrix[2, 2] = 2w[2]^2
+        matrix[1, 2] = matrix[2, 1] = sum(abs2, view(w, 3:length(w)))
+        for j in axes(matrix, 2)
+            t, u = matrix[1, j], matrix[2, j]
+            matrix[1, j] = (t + u) / sqrt(eltype(w)(2))
+            matrix[2, j] = (t - u) / sqrt(eltype(w)(2))
+        end
+    else
+        matrix[1, 1] -= determinant
+    end
+    return matrix
 end
+
 function _soc_product!(out, x, y)
     head = LinearAlgebra.dot(x, y)
     for i in 2:length(x)
@@ -48,34 +110,13 @@ function _soc_ldiv!(out, x, y)
     out[1] = head
     return out
 end
-function _soc_quadratic_mul!(out, w, x)
-    tail_dot = LinearAlgebra.dot(view(w, 2:length(w)), view(x, 2:length(x)))
-    determinant = _soc_det(w)
-    head = (2w[1]^2-determinant)*x[1]+2w[1]*tail_dot
-    factor = 2*(w[1]*x[1]+tail_dot)
-    for i in 2:length(x)
-        out[i] = determinant*x[i]+factor*w[i]
-    end
-    out[1] = head
-    return out
-end
-function _soc_quadratic_matrix!(matrix, w)
-    determinant = _soc_det(w)
-    for j in eachindex(w), i in eachindex(w)
-        matrix[i, j] = 2w[i]*w[j]
-    end
-    matrix[1, 1] -= determinant
-    for i in 2:length(w)
-        matrix[i, i] += determinant
-    end
-    return matrix
-end
-
-# State of one Lorentz cone: multipliers `X` and slacks `S = c - A y`. Its
-# directions satisfy `ΔX = 2μ S⁻¹ - X - Gᵀ G ΔS + correction`, where the scaling
-# `G` depends on the direction `D`.
+# State of one second-order cone: multipliers `X` and slacks `S = c - A y`, in
+# the coordinates of the model. Its directions satisfy
+# `ΔX = 2μ S⁻¹ - X - Gᵀ G ΔS + correction`, where the scaling `G` depends on the
+# direction `D`.
 struct SOCBlock{T,D<:AbstractDirection}
     direction::D
+    rotated::Bool
     constant::Vector{T}
     X::Vector{T}
     S::Vector{T}
@@ -83,9 +124,9 @@ struct SOCBlock{T,D<:AbstractDirection}
     delX::Vector{T}
     delS::Vector{T}
     correction::Vector{T}               # in scaled coordinates
-    G::Matrix{T}
-    Gi::Matrix{T}                       # inverse of `G`, only for `NT`
-    lambda::Vector{T}                   # scaled `X`
+    G::Matrix{T}                        # scaling of `S`
+    F::Matrix{T}                        # scaling of `X`
+    lambda::Vector{T}                   # `F X`
     work1::Vector{T}
     work2::Vector{T}
     work3::Vector{T}
@@ -101,6 +142,7 @@ function SOCBlock(
     vector() = zeros(T, n)
     return SOCBlock(
         direction,
+        LRO.is_rotated(model, index),
         constant,
         vector(),
         vector(),
@@ -117,28 +159,35 @@ function SOCBlock(
     )
 end
 
-# NT scaling: `G` is symmetric and `G⁻¹ X = G S = λ`.
+# NT scaling: with the scaling point `w` such that `P(w) S = X`, `G = P(w^½)`
+# and `F = G⁻ᵀ`, so `G S = F X = λ`. As `w` is the sum of multiples of `X` and
+# `S⁻¹`, its small entries are accurate.
 function prepare_soc!(b::SOCBlock{T,<:NT}) where {T}
-    if !_soc_interior(b.X) || !_soc_interior(b.S)
+    if !_soc_interior(b.X, b.rotated) || !_soc_interior(b.S, b.rotated)
         return false
     end
-    _soc_power!(b.work1, b.X, false)
-    _soc_quadratic_mul!(b.work2, b.work1, b.S)
-    if !_soc_interior(b.work2)
-        return false
-    end
-    _soc_power!(b.work3, b.work2, true)
-    _soc_quadratic_mul!(b.work2, b.work1, b.work3)
-    _soc_power!(b.work1, b.work2, false)
-    _soc_quadratic_matrix!(b.G, b.work1)
-    _soc_power!(b.work1, b.work2, true)
-    _soc_quadratic_matrix!(b.Gi, b.work1)
+    x, s = sqrt(_soc_det(b.X, b.rotated)), sqrt(_soc_det(b.S, b.rotated))
+    # `det(w) = x / s` and `det(w^½) = √(x / s)`
+    determinant = sqrt(x / s)
+    scale = determinant / sqrt(2 * (1 + LinearAlgebra.dot(b.X, b.S) / (x * s)))
+    _soc_reflect_add!(b.work1, scale / x, b.X, scale / s, b.S, b.rotated)
+    _soc_sqrt!(b.work2, b.work1, determinant, b.rotated)
+    _soc_quadratic_matrix!(b.G, b.work2, determinant, b.rotated)
+    _soc_reflect_add!(
+        b.work1,
+        false,
+        b.work2,
+        inv(determinant),
+        b.work2,
+        b.rotated,
+    )
+    _soc_quadratic_matrix!(b.F, b.work1, inv(determinant), b.rotated)
     LinearAlgebra.mul!(b.lambda, b.G, b.S)
     # Roundoff can put `λ` on the boundary, where its inverse is not finite.
     return _soc_interior(b.lambda)
 end
 function soc_correction!(b::SOCBlock{T,<:NT}) where {T}
-    LinearAlgebra.mul!(b.work1, b.Gi, b.delX)
+    LinearAlgebra.mul!(b.work1, b.F, b.delX)
     LinearAlgebra.mul!(b.work2, b.G, b.delS)
     _soc_product!(b.work3, b.work1, b.work2)
     _soc_ldiv!(b.correction, b.lambda, b.work3)
@@ -155,26 +204,27 @@ function _soc_target!(out, b::SOCBlock{T,<:NT}, mu, corrected) where {T}
     return out
 end
 
-# HKM scaling: the quadratic representation `P(S^½)` maps `S⁻¹` to `e` and `X`
-# to `λ`. Linearizing `X ∘ S = 2μe` in these coordinates gives
+# HKM scaling: `F = P(S^½)` maps `S⁻¹` to `e` and `X` to `λ`. Linearizing
+# `X ∘ S = 2μe` in these coordinates gives
 #     ΔX = 2μe - λ - λ ∘ ΔS - ΔX ∘ ΔS.
 # The matrix of `λ ∘ ⋅` is `U Uᵀ` with the upper triangular
 #     U = [√(det(λ) / λ₁)  λ₂ᵀ / √λ₁]
 #         [       0          √λ₁ I  ]
 # so `G = Uᵀ P(S^-½)`. For a 2 × 2 PSD block, it is the same as `HKMWorkspace`.
 function prepare_soc!(b::SOCBlock{T,HKM}) where {T}
-    if !_soc_interior(b.X) || !_soc_interior(b.S)
+    if !_soc_interior(b.X, b.rotated) || !_soc_interior(b.S, b.rotated)
         return false
     end
-    _soc_power!(b.work1, b.S, false)
-    _soc_quadratic_mul!(b.lambda, b.work1, b.X)
+    s = sqrt(_soc_det(b.S, b.rotated))
+    _soc_sqrt!(b.work1, b.S, s, b.rotated)
+    _soc_quadratic_matrix!(b.F, b.work1, s, b.rotated)
+    LinearAlgebra.mul!(b.lambda, b.F, b.X)
     if !_soc_interior(b.lambda)
         return false
     end
-    _soc_power!(b.work1, b.S, true)
-    _soc_quadratic_matrix!(b.G, b.work1)
-    root = sqrt(b.lambda[1])
-    head = sqrt(_soc_det(b.lambda)) / root
+    _soc_reflect_add!(b.work2, false, b.work1, inv(s), b.work1, b.rotated)
+    _soc_quadratic_matrix!(b.G, b.work2, inv(s), b.rotated)
+    head, root = _soc_factor(b.lambda)
     for j in axes(b.G, 2)
         first = b.G[1, j]
         for i in 2:size(b.G, 1)
@@ -184,11 +234,20 @@ function prepare_soc!(b::SOCBlock{T,HKM}) where {T}
     end
     return true
 end
+# Diagonal of `U`
+function _soc_factor(lambda)
+    root = sqrt(lambda[1])
+    return sqrt(_soc_det(lambda)) / root, root
+end
 function soc_correction!(b::SOCBlock{T,HKM}) where {T}
-    _soc_power!(b.work3, b.S, false)
-    _soc_quadratic_mul!(b.work1, b.work3, b.delX)
-    _soc_power!(b.work3, b.S, true)
-    _soc_quadratic_mul!(b.work2, b.work3, b.delS)
+    LinearAlgebra.mul!(b.work1, b.F, b.delX)
+    LinearAlgebra.mul!(b.work2, b.G, b.delS)
+    # work2 = U⁻ᵀ work2
+    head, root = _soc_factor(b.lambda)
+    b.work2[1] /= head
+    for i in 2:length(b.work2)
+        b.work2[i] = (b.work2[i] - b.lambda[i] / root * b.work2[1]) / root
+    end
     _soc_product!(b.correction, b.work1, b.work2)
     b.correction .*= -1
     return
@@ -200,32 +259,34 @@ function _soc_target!(out, b::SOCBlock{T,HKM}, mu, corrected) where {T}
         out .+= b.correction
     end
     # out = U⁻¹ out
-    root = sqrt(b.lambda[1])
+    head, root = _soc_factor(b.lambda)
     for i in 2:length(out)
         out[i] /= root
         out[1] -= b.lambda[i] / root * out[i]
     end
-    out[1] *= root / sqrt(_soc_det(b.lambda))
+    out[1] /= head
     return out
 end
 
-# First positive determinant root, also respecting the head coordinate.
-function _soc_max_step(x, dx)
+# First positive determinant root, also respecting the sign of the head
+# coordinates. The coefficients of the determinant of `x + α dx` are
+# `det(dx) α² + b α + det(x)`.
+function _soc_max_step(x, dx, rotated::Bool = false)
     T = eltype(x)
-    bound = dx[1] < 0 ? -x[1]/dx[1] : T(Inf)
-    a =
-        dx[1]^2-LinearAlgebra.dot(
-            view(dx, 2:length(dx)),
-            view(dx, 2:length(dx)),
-        )
-    b =
-        2*(
-            x[1]*dx[1]-LinearAlgebra.dot(
-                view(x, 2:length(x)),
-                view(dx, 2:length(dx)),
-            )
-        )
-    c = _soc_det(x)
+    bound = T(Inf)
+    for i in 1:(rotated ? 2 : 1)
+        if dx[i] < 0
+            bound = min(bound, -x[i] / dx[i])
+        end
+    end
+    n = length(x)
+    tail(i) = LinearAlgebra.dot(view(x, i:n), view(dx, i:n))
+    a, b = if rotated
+        _soc_det(dx, true), 2 * (x[1] * dx[2] + x[2] * dx[1] - tail(3))
+    else
+        dx[1]^2 - sum(abs2, view(dx, 2:n)), 2 * (x[1] * dx[1] - tail(2))
+    end
+    c = _soc_det(x, rotated)
     if iszero(a)
         return b < 0 ? min(bound, -c/b) : bound
     end

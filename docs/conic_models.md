@@ -43,8 +43,10 @@ The native derivative of `C - sum(A[j] * y[j])` is `-A`.
 same direction as the PSD blocks, Lorentz Jordan products, and analytic
 boundary steps. As for PSD blocks, HKM requires `AugmentedKKT()`. The barrier of a SOC has degree two
 whatever its dimension, like a `2 × 2` PSD block or two nonnegative scalars:
-the central path has `dot(X, S) = 2μ` with the Euclidean pairing. MOI can
-bridge a rotated cone to a standard Lorentz cone and map its dual back.
+the central path has `dot(X, S) = 2μ` with the Euclidean pairing. Rotated
+cones are not bridged: their iterates `(t, u, x)` remain in the coordinates of
+the model since the rotation to a standard cone loses the small entries to
+roundoff when `t` and `u` have different magnitudes.
 
 For primal-dual solves with `DenseCholesky()`, `MadNLPSchur()`, or
 `QRSchur()`, JuMP can bridge an SOC to PSD before MadSDP receives the
