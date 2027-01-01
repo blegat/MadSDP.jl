@@ -1,7 +1,10 @@
-# Normal equations of the cones with the equality rows kept explicit:
-#     [ H   C_eq ] [Δy]
-#     [ C_eqᵀ  0 ] [Δη]
-# where `H` is the Schur complement of the PSD and nonnegative cones.
+# Normal equations of the PSD and nonnegative cones with the equality and
+# second-order cone rows kept explicit:
+#     [ H     C_eq  Bᵀ ] [Δy]
+#     [ C_eqᵀ   0   0  ] [Δη]
+#     [ B       0  -I  ] [ v]
+# where `H` is the Schur complement of the PSD and nonnegative cones and `B`
+# is given by `SOCRows`. The second-order cones always use their NT scaling.
 
 needs_schur_buffer(::AugmentedKKT) = false
 needs_dense_columns(::AugmentedKKT) = true
@@ -12,6 +15,7 @@ check_schur(::AugmentedKKT, ::PrimalDual) = nothing
 
 struct AugmentedKKTWorkspace{T,S}
     system::S
+    soc::Vector{SOCRows{T}}
     # Positions of the lower triangle of `Aᵀ E(A)` of each PSD block
     psd_positions::Vector{Matrix{Int}}
     # `E(A)` and `Aᵀ E(A)` of each PSD block
@@ -53,12 +57,14 @@ function schur_workspace(
         push!(rows, m + k)
         push!(cols, E.rowval[p])
     end
+    offset = m + size(E, 2)
+    soc = soc_rows!(rows, cols, offset, model)
     # `SparseKKTSystem` only stores the lower triangle.
     lower = rows .>= cols
     system = SparseKKTSystem{T}(
         rows[lower],
         cols[lower],
-        m + size(E, 2),
+        offset + sum(c -> size(c.A, 1), soc; init = 0),
         m,
         m + size(E, 2),
         something(component.regularization, sqrt(eps(T))),
@@ -66,10 +72,12 @@ function schur_workspace(
         component.linear_solver,
         component.options,
     )
+    foreach(cone -> set_positions!(cone, system), soc)
     J = [LRO.dense_columns(workspace, i) for i in LRO.matrix_indices(model)]
     return AugmentedKKTWorkspace(
         system,
-        [
+        soc,
+        Matrix{Int}[
             [position(system, i, j) for i in J.columns, j in J.columns] for
             J in J
         ],
@@ -109,6 +117,9 @@ function factorize_schur!(
             K.nzval[positions[r, c]] += H[r, c]
         end
     end
+    for (cone, b) in zip(ws.soc, solver.soc)
+        _assemble!(ws.system, cone, b)
+    end
     C = solver.workspace.model.C_lin
     for ((k, p, q), index) in zip(_scalar_pairs(C), ws.scalar_positions)
         weight = solver.x[k] * solver.zinv[k]
@@ -131,9 +142,15 @@ function solve_directions!(
     rhs, m, eq = ws.system.rhs, solver.m, solver.equality
     rhs!(view(rhs, 1:m), solver, mu, corrected)
     rhs[m .+ eachindex(eq.residual)] .= .-eq.residual
+    for (cone, b) in zip(ws.soc, solver.soc)
+        _rhs!(rhs, cone, b, mu, corrected)
+    end
     solve!(ws.system, solver.opt)
     solver.dely .= view(rhs, 1:m)
     eq.delta_eta .= view(rhs, m .+ eachindex(eq.delta_eta))
     directions!(solver, solver.dely, mu, corrected)
+    for (i, (cone, b)) in enumerate(zip(ws.soc, solver.soc))
+        _recover!(cone, b, i, solver, rhs)
+    end
     return
 end

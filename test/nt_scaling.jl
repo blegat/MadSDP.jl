@@ -92,9 +92,7 @@ end
         MadSDP.RootKKTWorkspace(
             nothing,
             MadSDP.RootCone[],
-            MadSDP.RootCone[],
-            Matrix{Float64}[],
-            Matrix{Float64}[],
+            MadSDP.SOCRows{Float64}[],
             0,
             Int[],
             Int[],

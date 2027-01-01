@@ -43,6 +43,11 @@ import MathOptInterface as MOI
     @test b.Gi*b.X ≈ b.G*b.S
     @test b.G*b.Gi ≈ I(3)
     @test dot(b.lambda, b.lambda) ≈ dot(b.X, b.S)
+    # Roundoff puts `λ` out of the cone for these interior points.
+    b.X .= [1.0000000000001, 1, 0]
+    b.S .= [1000.0000000010001, -600, 800]
+    @test MadSDP._soc_interior(b.X) && MadSDP._soc_interior(b.S)
+    @test !MadSDP.prepare_soc!(b) || MadSDP._soc_interior(b.lambda)
     for (state, direction) in (
         (x, [-4.0, 1, 0]),
         (x, [-1.0, 0, 0]),
@@ -142,12 +147,12 @@ end
         Inf,
     ) < 1e-6
 end
-@testset "MOI bridges SOC for AugmentedKKT with HKM" begin
-    for psd in (false, true)
+@testset "Native SOC for AugmentedKKT" begin
+    for direction in (MadSDP.NT(), MadSDP.HKM()), psd in (false, true)
         m = JuMP.Model(MadSDP.Optimizer)
         JuMP.set_silent(m)
         JuMP.set_attribute(m, "tol", 1e-10)
-        JuMP.set_attribute(m, "direction", MadSDP.HKM())
+        JuMP.set_attribute(m, "direction", direction)
         JuMP.set_attribute(m, "schur", MadSDP.AugmentedKKT())
         JuMP.@variable(m, x)
         JuMP.@variable(m, t)
@@ -168,18 +173,15 @@ end
         @test JuMP.objective_value(m) ≈ (psd ? 8 : 7) atol=1e-6
         @test MOI.get(o, MOI.DualObjectiveValue()) ≈ JuMP.objective_value(m) atol=1e-6
         @test LRO.primal_model(o.solver.inner.model) === o.model
-        @test !MOI.supports_constraint(
+        @test MOI.supports_constraint(
             o,
             MOI.VectorAffineFunction{Float64},
             MOI.SecondOrderCone,
         )
-        bridges = sprint(JuMP.print_active_bridges, m)
-        @test occursin("SOCtoRSOCBridge", bridges)
-        @test occursin("RSOCtoPSDBridge", bridges)
         @test JuMP.dual(soc) ≈ [1, -0.6, -0.8] atol=1e-4
-        @test LRO.num_second_order_cones(o.model) == 0
-        @test LRO.num_matrices(o.model) == 1 + Int(psd)
-        @test length(o.solver.inner.blocks) == 1 + Int(psd)
+        @test LRO.num_second_order_cones(o.model) == 1
+        @test LRO.num_matrices(o.model) == Int(psd)
+        @test length(o.solver.inner.blocks) == Int(psd)
         @test length(o.solver.inner.equality.eta) == 1
         @test o.solver.inner.n_scalar == 0
         @test norm(
@@ -209,18 +211,23 @@ end
         [3],
     )
     F = MOI.VectorAffineFunction{Float64}
-    for schur in (MadSDP.RootKKT(), MadSDP.RootKKT(cone_hessian = true))
+    for options in (
+        (; schur = MadSDP.RootKKT()),
+        (; schur = MadSDP.RootKKT(cone_hessian = true)),
+        (; schur = MadSDP.AugmentedKKT()),
+        (; direction = MadSDP.HKM()),
+    )
         opt = MadSDP.Optimizer()
-        MOI.set(opt, MOI.RawOptimizerAttribute("schur"), schur)
+        for (key, value) in pairs(options)
+            MOI.set(opt, MOI.RawOptimizerAttribute(string(key)), value)
+        end
         @test MOI.supports_constraint(opt, F, MOI.SecondOrderCone)
-        @test length(MadSDP.MadSDPSolver(model; schur).soc) == 1
+        @test length(MadSDP.MadSDPSolver(model; options...).soc) == 1
     end
     for options in (
         (; schur = MadSDP.DenseCholesky()),
         (; schur = MadSDP.MadNLPSchur()),
         (; schur = MadSDP.QRSchur()),
-        (; schur = MadSDP.AugmentedKKT()),
-        (; direction = MadSDP.HKM()),
         (; algorithm = MadSDP.DualCentering()),
     )
         opt = MadSDP.Optimizer()

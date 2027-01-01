@@ -3,13 +3,11 @@
 # cone. A cone with coefficients `A` contributes
 #     [ 0   Bᵀ ] [Δy]
 #     [ B   -I ] [ v]
-# with `B = svec(Gᵀ A G)` for PSD blocks, `G A` for SOC blocks and
+# with `B = svec(Gᵀ A G)` for PSD blocks, `G A` for SOC blocks (`SOCRows`) and
 # `√(x/z) C_linᵀ` for the nonnegative rows; the cone directions are recovered
 # from `v`. With `cone_hessian`, a PSD block may instead contribute
 # `[0 Aᵀ; A -H⁻¹]` where `H` is its NT Hessian. It is chosen for the blocks
 # where it has fewer structural nonzeros since it keeps the sparsity of `A`.
-# The SOC blocks keep the square root form: the condition number of their
-# Hessian grows like `1/μ²`.
 
 needs_schur_buffer(::RootKKT) = false
 needs_dense_columns(::RootKKT) = true
@@ -31,10 +29,7 @@ end
 struct RootKKTWorkspace{T,S}
     system::S
     psd::Vector{RootCone}
-    soc::Vector{RootCone}
-    # SOC coefficients `A` of `c - A y` on their nonzero columns, and `G A`
-    soc_coefficients::Vector{Matrix{T}}
-    soc_weighted::Vector{Matrix{T}}
+    soc::Vector{SOCRows{T}}
     scalar_offset::Int
     scalar_positions::Vector{Int}       # one per nonzero of `C_lin`
     equality_positions::Vector{Int}     # one per nonzero of `C_eq`
@@ -112,19 +107,8 @@ function schur_workspace(
         push!(psd, (offset, _svec_length(d), hessian))
         offset += _svec_length(d)
     end
-    cone = LRO.VectorizedConeVector(model.constant, model.dim)
-    soc = Int[]
-    soc_columns, soc_coefficients = Vector{Int}[], Matrix{T}[]
-    for i in LRO.second_order_indices(model)
-        J = model.jacobian[Base.to_index(cone, i), :]
-        columns = findall(j -> !isempty(SparseArrays.nzrange(J, j)), axes(J, 2))
-        A = -Matrix{T}(J[:, columns])
-        _cone_pattern!(rows, cols, offset, .!iszero.(A), columns, false)
-        push!(soc, offset)
-        push!(soc_columns, columns)
-        push!(soc_coefficients, A)
-        offset += size(A, 1)
-    end
+    soc = soc_rows!(rows, cols, offset, model)
+    offset += sum(c -> size(c.A, 1), soc; init = 0)
     scalar_offset = offset
     for k in axes(C, 2), p in SparseArrays.nzrange(C, k)
         push!(rows, scalar_offset + k)
@@ -150,15 +134,11 @@ function schur_workspace(
     psd_cones = map(LRO.matrix_indices(model), psd) do i, (o, n, h)
         return RootCone(system, o, n, LRO.dense_columns(workspace, i).columns, h)
     end
-    soc_cones = map(soc, soc_columns, soc_coefficients) do o, c, A
-        return RootCone(system, o, size(A, 1), c, false)
-    end
+    foreach(cone -> set_positions!(cone, system), soc)
     return RootKKTWorkspace(
         system,
         psd_cones,
-        soc_cones,
-        soc_coefficients,
-        map(similar, soc_coefficients),
+        soc,
         scalar_offset,
         [
             position(system, scalar_offset + k, C.rowval[p]) for k in
@@ -206,15 +186,6 @@ function _assemble!(system, cone::RootCone, b::SDPBlock{T}, J) where {T}
     return
 end
 
-function _assemble!(system, cone::RootCone, b::SOCBlock, A, weighted)
-    _set_identity!(system, cone, length(b.X))
-    LinearAlgebra.mul!(weighted, b.G, A)
-    for (index, value) in zip(cone.coefficients, weighted)
-        system.matrix.nzval[index] = value
-    end
-    return
-end
-
 function factorize_schur!(
     ws::RootKKTWorkspace{T},
     solver::MadSDPSolver,
@@ -226,8 +197,8 @@ function factorize_schur!(
         J = LRO.dense_columns(solver.workspace, LRO.MatrixIndex(i))
         _assemble!(system, cone, b, J)
     end
-    for (i, (cone, b)) in enumerate(zip(ws.soc, solver.soc))
-        _assemble!(system, cone, b, ws.soc_coefficients[i], ws.soc_weighted[i])
+    for (cone, b) in zip(ws.soc, solver.soc)
+        _assemble!(system, cone, b)
     end
     C = solver.workspace.model.C_lin
     for k in axes(C, 2)
@@ -277,19 +248,6 @@ function _rhs!(
     return
 end
 
-function _rhs!(rhs, cone::RootCone, b::SOCBlock, mu, corrected)
-    _soc_inverse!(b.work1, b.lambda)
-    @. b.work1 = mu * b.work1 - b.lambda
-    LinearAlgebra.mul!(b.work1, b.G, b.Rd, -1, true)
-    if corrected
-        b.work1 .+= b.correction
-    end
-    for r in eachindex(b.work1)
-        rhs[cone.offset+r] = -b.work1[r]
-    end
-    return
-end
-
 # Recovers `ΔX` directly from the cone rows without subtracting large
 # matrices, and `ΔS = Rd - A Δy`.
 function _recover!(cone::RootCone, b::SDPBlock{T}, i, solver, rhs) where {T}
@@ -315,13 +273,6 @@ function _recover!(cone::RootCone, b::SDPBlock{T}, i, solver, rhs) where {T}
     # NT coordinates of `ΔS` for the corrector and the step length
     LinearAlgebra.mul!(b.buf2, b.work.delS, dir.G)
     LinearAlgebra.mul!(dir.tmp, dir.G', b.buf2)
-    return
-end
-
-function _recover!(cone::RootCone, b::SOCBlock, i, solver, rhs)
-    LinearAlgebra.mul!(b.delX, b.G, view(rhs, cone.offset .+ eachindex(b.X)))
-    LRO.jprod!(solver.workspace, solver.dely, b.delS, LRO.SOCIndex(i))
-    b.delS .+= b.Rd
     return
 end
 

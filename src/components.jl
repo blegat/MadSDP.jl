@@ -381,10 +381,11 @@ end
         options...,
     )
 
-Normal equations of the PSD and nonnegative cones with the equality rows of
-the model kept explicit, solved with a sparse symmetric indefinite
-factorization by `linear_solver`, a MadNLP linear solver. The
-remaining keywords are options of `linear_solver`.
+Normal equations of the PSD and nonnegative cones with the equality and
+second-order cone rows of the model kept explicit, solved with a sparse
+symmetric indefinite factorization by `linear_solver`, a MadNLP linear solver.
+The second-order cones use their NT scaling whichever direction is chosen for
+the PSD blocks. The remaining keywords are options of `linear_solver`.
 
 In the equilibrated system, the rows of the free variables and equalities are
 regularized by `hessian_regularization`, `eps(T)` by default, if their diagonal

@@ -124,7 +124,8 @@ function prepare_soc!(b::SOCBlock)
     _soc_power!(b.work1, b.work2, true)
     _soc_quadratic_matrix!(b.Gi, b.work1)
     LinearAlgebra.mul!(b.lambda, b.G, b.S)
-    return true
+    # Roundoff can put `λ` on the boundary, where its inverse is not finite.
+    return _soc_interior(b.lambda)
 end
 function soc_correction!(b::SOCBlock)
     LinearAlgebra.mul!(b.work1, b.Gi, b.delX)

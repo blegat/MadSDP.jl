@@ -117,7 +117,7 @@ The `direction`, `step`, and `centering` options configure the default `PrimalDu
 
 `ScaledIdentity()` chooses an initial scale from the problem data. Use `ScaledIdentity(scale)` to choose it explicitly: PSD primal and dual slack blocks start at `scale * I`, nonnegative scalar variables and their dual slacks start at `scale`, and equality multipliers start at zero. The scale must be finite and strictly positive. This controls the starting point, not the scaling of the problem itself.
 
-`RootKKT()` and `AugmentedKKT()` solve sparse augmented KKT systems with MadNLP's linear solvers, `MadNLP.MumpsSolver` by default, selected with the `linear_solver` keyword. They keep equality constraints outside the barrier with free multipliers. `RootKKT()` also handles second-order cones natively with Nesterov–Todd scaling. `RootKKT(cone_hessian = true)` uses the NT Hessian of a PSD block instead of its square root when it is sparser. See [docs/conic_models.md](docs/conic_models.md) for the details.
+`RootKKT()` and `AugmentedKKT()` solve sparse augmented KKT systems with MadNLP's linear solvers, `MadNLP.MumpsSolver` by default, selected with the `linear_solver` keyword. They keep equality constraints outside the barrier with free multipliers. They also handle second-order cones natively with Nesterov–Todd scaling, whichever `direction` is used for the PSD blocks. `RootKKT(cone_hessian = true)` uses the NT Hessian of a PSD block instead of its square root when it is sparser. See [docs/conic_models.md](docs/conic_models.md) for the details.
 
 `RootKKT()` and `AugmentedKKT()` regularize the free variables and equalities by the `regularization` keyword, by default `√eps`. The rows of `AugmentedKKT` with a nonzero diagonal, which are in the normal equations of the cones, use `hessian_regularization` instead, by default `eps`. For instance, `MadSDP.RootKKT(regularization = 1e-12)` or `MadSDP.AugmentedKKT(regularization = eps())`. The best values depend on the problem. If they are too small, a nearly singular system gives useless directions and MUMPS can be much slower. If they are too large, iterative refinement cannot correct their effect. In both cases, the steps can stall.
 
@@ -163,7 +163,7 @@ Its native constraint types are:
 
  * `MOI.VectorAffineFunction{Float64}` in `MOI.Nonnegatives`
  * `MOI.VectorAffineFunction{Float64}` in `MOI.Zeros`, with `RootKKT()` or `AugmentedKKT()`
- * `MOI.VectorAffineFunction{Float64}` in `MOI.SecondOrderCone`, with `RootKKT()`
+ * `MOI.VectorAffineFunction{Float64}` in `MOI.SecondOrderCone`, with `RootKKT()` or `AugmentedKKT()`
  * `MOI.VectorAffineFunction{Float64}` in `MOI.PositiveSemidefiniteConeTriangle`
 
 The supported constraint types follow the `schur`, `algorithm`, and `direction` options, so set them before adding constraints to let MOI bridge the others.
