@@ -70,17 +70,27 @@ function _default_schur(algorithm, direction)
     return direction isa NT ? RootKKT() : AugmentedKKT()
 end
 
-# Once the data is known, the default of NT is `DenseCholesky` if factorizing the
-# dense Schur complement is not much more expensive than `RootKKT`.
+# Once the data is known, the default is `DenseCholesky` if factorizing the dense
+# Schur complement is not much more expensive than a sparse KKT system.
 function _default_schur(algorithm, direction, model::LRO.Model)
-    schur = _default_schur(algorithm, direction)
-    if schur isa RootKKT &&
-       iszero(length(model.d_eq)) &&
-       iszero(LRO.num_second_order_cones(model)) &&
-       _dense_cost(model) < 2 * _root_cost(model)
+    if _use_dense_cholesky(model)
         return DenseCholesky()
     end
-    return schur
+    return _default_schur(algorithm, direction)
+end
+
+# `HKM` is cheaper than `NT` with `DenseCholesky` but `RootKKT` requires `NT`.
+function _default_direction(schur, model::LRO.Model)
+    return isnothing(schur) && _use_dense_cholesky(model) ? HKM() : NT()
+end
+function _default_direction(schur, w::LRO.ModelWorkspace)
+    return _default_direction(schur, w.model)
+end
+
+function _use_dense_cholesky(model::LRO.Model)
+    return iszero(length(model.d_eq)) &&
+           iszero(LRO.num_second_order_cones(model)) &&
+           _dense_cost(model) < 2 * _root_cost(model)
 end
 
 _dense_cost(model::LRO.Model) = Float64(model.meta.nvar)^3 / 3
@@ -118,7 +128,7 @@ end
     MadSDPSolver(
         model::LRO.Model;
         algorithm::AbstractAlgorithm = PrimalDual(direction, step, centering),
-        direction::AbstractDirection = NT(),
+        direction::AbstractDirection,
         step::AbstractStepLength = EigenStep(),
         centering::AbstractCentering = Mehrotra(),
         initial_point::AbstractInitialPoint = default_initial_point(algorithm),
@@ -130,11 +140,15 @@ end
 Interior-point solver for the problem encoded in `model`, assembled from
 the given components. The keyword arguments `direction`, `step` and
 `centering` configure the default [`PrimalDual`](@ref) algorithm and are
-ignored if `algorithm` is given. The default Schur component is `AugmentedKKT()`
-for HKM and `DenseCholesky()` for `DualCentering`. For NT, it is `RootKKT()` if the
-model has equality constraints or second-order cones, or if the estimated cost of
-its factorization is less than half the one of the dense Schur complement, and
-`DenseCholesky()` otherwise.
+ignored if `algorithm` is given.
+
+The default Schur component is `DenseCholesky()` unless the model has equality
+constraints or second-order cones, or the estimated cost of a sparse KKT system is
+less than half the one of the dense Schur complement. In these cases, it is
+`RootKKT()` for `NT()` and `AugmentedKKT()` for `HKM()`. It is always
+`DenseCholesky()` for `DualCentering`. The default direction is `HKM()` if `schur`
+is not given and its default is `DenseCholesky()`, and `NT()` otherwise.
+
 The `dense_condition` selects the constraint matrices whose Schur complement
 contribution uses dense products, see `LRO.ModelWorkspace`. The remaining
 keyword arguments are the fields of [`MadSDPOptions`](@ref).
@@ -158,12 +172,12 @@ DualCentering())`.
 """
 function MadSDPSolver(
     input::Union{LRO.Model{T},LRO.ModelWorkspace{T}};
-    direction::AbstractDirection = NT(),
+    schur = nothing,
+    direction::AbstractDirection = _default_direction(schur, input),
     step::AbstractStepLength = EigenStep(),
     centering::AbstractCentering = Mehrotra(),
     algorithm::AbstractAlgorithm = PrimalDual(direction, step, centering),
     initial_point::AbstractInitialPoint = default_initial_point(algorithm),
-    schur = nothing,
     dense_condition = LRO.default_dense_condition(),
     options...,
 ) where {T}
