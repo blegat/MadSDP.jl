@@ -1,10 +1,11 @@
 # Rows of one second-order cone in the sparse system of `RootKKT` and
-# `AugmentedKKT`. With the coefficients `A` of `c - A y` and the NT scaling
-# `G`, the cone contributes
+# `AugmentedKKT`. With the coefficients `A` of `c - A y` and the scaling
+# `G` of `SOCBlock`, the cone contributes
 #     [ 0      (G A)ᵀ ] [Δy]
 #     [ G A     -I    ] [ v]
-# and its directions are recovered from `v`. Its normal equations `Aᵀ G² A`
-# are not formed since the condition number of `G²` grows like `1/μ²`.
+# and its directions are recovered from `v`. Its normal equations
+# `Aᵀ Gᵀ G A` are not formed since the condition number of `Gᵀ G` grows like
+# `1/μ²` for NT.
 struct SOCRows{T}
     offset::Int                         # rows `offset .+ (1:size(A, 1))`
     columns::Vector{Int}                # nonzero columns of `A`
@@ -55,12 +56,8 @@ function _assemble!(system, cone::SOCRows, b::SOCBlock)
 end
 
 function _rhs!(rhs, cone::SOCRows, b::SOCBlock, mu, corrected)
-    _soc_inverse!(b.work1, b.lambda)
-    @. b.work1 = 2mu * b.work1 - b.lambda
+    _soc_target!(b.work1, b, mu, corrected)
     LinearAlgebra.mul!(b.work1, b.G, b.Rd, -1, true)
-    if corrected
-        b.work1 .+= b.correction
-    end
     for r in eachindex(b.work1)
         rhs[cone.offset+r] = -b.work1[r]
     end
@@ -68,7 +65,7 @@ function _rhs!(rhs, cone::SOCRows, b::SOCBlock, mu, corrected)
 end
 
 function _recover!(cone::SOCRows, b::SOCBlock, i, solver, rhs)
-    LinearAlgebra.mul!(b.delX, b.G, view(rhs, cone.offset .+ eachindex(b.X)))
+    LinearAlgebra.mul!(b.delX, b.G', view(rhs, cone.offset .+ eachindex(b.X)))
     LRO.jprod!(solver.workspace, solver.dely, b.delS, LRO.SOCIndex(i))
     b.delS .+= b.Rd
     return

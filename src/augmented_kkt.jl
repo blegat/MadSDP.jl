@@ -4,7 +4,7 @@
 #     [ C_eqᵀ   0   0  ] [Δη]
 #     [ B       0  -I  ] [ v]
 # where `H` is the Schur complement of the PSD and nonnegative cones and `B`
-# is given by `SOCRows`. The second-order cones always use their NT scaling.
+# is given by `SOCRows`.
 
 needs_schur_buffer(::AugmentedKKT) = false
 needs_dense_columns(::AugmentedKKT) = true
