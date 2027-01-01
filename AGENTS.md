@@ -29,13 +29,9 @@ When adding an option, preserve the current behavior by default. Test the
 option on the motivating problem, document when to use it and select it
 explicitly in the benchmark or tutorial. That completes the task. Leave
 the choice of a new default or an automatic selection rule for a separate
-change. There is no need to run all of SDPLIB to justify an option.
-
-For example, if AC-OPF benefits from choosing between `eps(T)` and
-`sqrt(eps(T))` row by row in the KKT system, expose that regularization
-rule and select it explicitly in the tutorial. Other problems can keep
-using a uniform value. To measure the effect of native cone support,
-hold the regularization rule fixed.
+change. There is no need to run all of SDPLIB to justify an option since
+that new option won't be used by default so it won't affect any existing
+benchmark.
 
 ## Benchmark MadSDP
 
