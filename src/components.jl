@@ -259,8 +259,9 @@ abstract type AbstractInitialPoint end
     ScaledIdentity()
     ScaledIdentity(β)
 
-`X = S = β I`, `x = z = β` and `y = 0`. With no argument, choose `β`
-from the norms of the data. An explicit scale must be finite and positive.
+`X = S = β I`, `x = z = β` and `y = 0`. The second-order cones start at
+`√2 β (1, 0, …, 0)`. With no argument, choose `β` from the norms of the data.
+An explicit scale must be finite and positive.
 """
 struct ScaledIdentity{T} <: AbstractInitialPoint
     scale::T

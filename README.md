@@ -115,7 +115,7 @@ The `direction`, `step`, and `centering` options configure the default `PrimalDu
 
 `DualCentering` uses `DualShift()` as its default initial point and currently supports only matrix blocks. `AdaptiveMu` is intended for a feasible starting point; `Mehrotra` is more robust for an infeasible start.
 
-`ScaledIdentity()` chooses an initial scale from the problem data. Use `ScaledIdentity(scale)` to choose it explicitly: PSD primal and dual slack blocks start at `scale * I`, nonnegative scalar variables and their dual slacks start at `scale`, and equality multipliers start at zero. The scale must be finite and strictly positive. This controls the starting point, not the scaling of the problem itself.
+`ScaledIdentity()` chooses an initial scale from the problem data. Use `ScaledIdentity(scale)` to choose it explicitly: PSD primal and dual slack blocks start at `scale * I`, second-order cone primal and dual slack vectors start at `sqrt(2) * scale * (1, 0, …, 0)`, nonnegative scalar variables and their dual slacks start at `scale`, and equality multipliers start at zero. The scale must be finite and strictly positive. This controls the starting point, not the scaling of the problem itself.
 
 `RootKKT()` and `AugmentedKKT()` solve sparse augmented KKT systems with MadNLP's linear solvers, `MadNLP.MumpsSolver` by default, selected with the `linear_solver` keyword. They keep equality constraints outside the barrier with free multipliers. They also handle second-order cones natively with Nesterov–Todd scaling, whichever `direction` is used for the PSD blocks. `RootKKT(cone_hessian = true)` uses the NT Hessian of a PSD block instead of its square root when it is sparser. See [docs/conic_models.md](docs/conic_models.md) for the details.
 

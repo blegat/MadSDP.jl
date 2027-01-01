@@ -65,6 +65,36 @@ import MathOptInterface as MOI
     end
 end
 
+# With `[a b; b c] ↔ ((a + c) / √2, (a - c) / √2, √2 b)`, the PSD and
+# second-order cones and their inner products are the same.
+@testset "Same iterates as the isometric 2 × 2 PSD block" begin
+    solutions = map((false, true)) do soc
+        m = JuMP.Model(MadSDP.Optimizer)
+        JuMP.set_silent(m)
+        JuMP.set_attribute(m, "max_iter", 3)
+        JuMP.set_attribute(m, "initial_point", MadSDP.ScaledIdentity(10.0))
+        JuMP.@variable(m, x[1:2])
+        if soc
+            r = sqrt(2)
+            JuMP.@constraint(
+                m,
+                [(x[1] + x[2]) / r, (x[1] - x[2]) / r, r] in
+                MOI.SecondOrderCone(3)
+            )
+        else
+            JuMP.@constraint(m, [x[1] 1; 1 x[2]] in JuMP.PSDCone())
+        end
+        JuMP.@constraint(m, x[1] >= 0.1)
+        JuMP.@objective(m, Min, x[1] + 2x[2])
+        JuMP.optimize!(m)
+        solver = JuMP.unsafe_backend(m).solver.inner
+        @test length(solver.soc) == Int(soc)
+        @test solver.iter == 3
+        return [solver.y; solver.x; solver.z; solver.mu]
+    end
+    @test solutions[1] ≈ solutions[2] rtol = 1e-8
+end
+
 @testset "Native SOC and rotated SOC solves" begin
     for rotated in (false, true),
         step in (MadSDP.EigenStep(), MadSDP.CholeskyBacktrack()),

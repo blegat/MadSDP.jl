@@ -56,7 +56,7 @@ end
 
 function _rhs!(rhs, cone::SOCRows, b::SOCBlock, mu, corrected)
     _soc_inverse!(b.work1, b.lambda)
-    @. b.work1 = mu * b.work1 - b.lambda
+    @. b.work1 = 2mu * b.work1 - b.lambda
     LinearAlgebra.mul!(b.work1, b.G, b.Rd, -1, true)
     if corrected
         b.work1 .+= b.correction

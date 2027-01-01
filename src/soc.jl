@@ -1,5 +1,6 @@
 # Lorentz-cone Jordan algebra, with e = (1,0,...) and Euclidean pairing.
-# Its central path has s ∘ z = μe and dot(s,z) = μ.
+# The barrier `-log(x₁² - ‖x₂‖²)` has degree 2, like a 2 × 2 PSD block or two
+# nonnegative scalars. Its central path has s ∘ z = 2μe and dot(s,z) = 2μ.
 function _soc_det(x)
     return (x[1]-LinearAlgebra.norm(view(x, 2:length(x))))*(
         x[1]+LinearAlgebra.norm(view(x, 2:length(x)))
