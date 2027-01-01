@@ -55,4 +55,47 @@ end
         @test eigmin(Symmetric(L*L'+(1.01/3)*delta)) < 0
     end
 end
+
+# The eigenvalue is only computed for the blocks restricting the step.
+@testset "Screened steps with $(nameof(typeof(schur)))" for schur in (
+    MadSDP.AugmentedKKT(),
+    MadSDP.RootKKT(),
+)
+    step = MadSDP.EigenStep()
+    b = MadSDP.SDPBlock{Float64}(
+        MadSDP.PrimalDual(MadSDP.NT(), step, MadSDP.Mehrotra()),
+        3,
+    )
+    b.X .= [2 1 0; 1 2 1; 0 1 2]
+    b.S .= [3 0 1; 0 2 0; 1 0 3]
+    b.work.delX .= [-3 1 0; 1 0 2; 0 2 -1]
+    b.work.delS .= [1 0 0; 0 -4 1; 0 1 1]
+    @test MadSDP.prepare_block!(b)
+    @test MadSDP.prepare_direction!(b.work.dir, b)
+    @test MadSDP.prepare_step!(step, b)
+    dir = b.work.dir
+    workspace = if schur isa MadSDP.RootKKT
+        # Directions in the NT coordinates
+        dir.M .= dir.Gi * b.work.delX * dir.Gi'
+        dir.tmp .= dir.G' * b.work.delS * dir.G
+        MadSDP.RootKKTWorkspace(
+            nothing,
+            MadSDP.RootCone[],
+            MadSDP.RootCone[],
+            Matrix{Float64}[],
+            Matrix{Float64}[],
+            0,
+            Int[],
+            Int[],
+        )
+    end
+    α = -0.95 / minimum(eigvals(b.work.delX, b.X))
+    β = -0.95 / minimum(eigvals(b.work.delS, b.S))
+    @test α < 1 && β < 1
+    steps(α, β) = MadSDP.block_step_lengths(step, b, workspace, α, β)
+    @test all(steps(1.0, 1.0) .≈ (α, β))
+    # Not restricted further than the given bounds
+    @test steps(0.9α, 0.9β) == (0.9α, 0.9β)
+    @test all(steps(1.1α, 0.9β) .≈ (α, 0.9β))
+end
 end
