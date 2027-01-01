@@ -224,6 +224,7 @@ function _chain(num_blocks)
 end
 
 _schur(model) = JuMP.unsafe_backend(model).solver.inner.schur
+_direction(model) = JuMP.unsafe_backend(model).solver.inner.algorithm.direction
 
 @testset "Default Schur component" begin
     # One dense block
@@ -232,10 +233,37 @@ _schur(model) = JuMP.unsafe_backend(model).solver.inner.schur
     @test JuMP.termination_status(model) == MOI.OPTIMAL
     @test JuMP.objective_value(model) ≈ 2 atol=1e-6
     @test _schur(model) isa MadSDP.DenseCholeskyWorkspace
+    @test _direction(model) isa MadSDP.HKM
     lro = JuMP.unsafe_backend(model).model
     @test MadSDP._dense_cost(lro) ≈ 2^3 / 3
     # 2 variables in a block of side dimension 2
     @test MadSDP._root_cost(lro) ≈ 2^2 * 3 + 4 * 2 * 2^3
+    # The options that are set are kept
+    for (name, value, schur, direction) in (
+        ("direction", MadSDP.NT(), MadSDP.DenseCholeskyWorkspace, MadSDP.NT),
+        ("direction", MadSDP.HKM(), MadSDP.DenseCholeskyWorkspace, MadSDP.HKM),
+        (
+            "schur",
+            MadSDP.DenseCholesky(),
+            MadSDP.DenseCholeskyWorkspace,
+            MadSDP.NT,
+        ),
+        ("schur", MadSDP.RootKKT(), MadSDP.RootKKTWorkspace, MadSDP.NT),
+    )
+        JuMP.set_attribute(model, name, value)
+        JuMP.optimize!(model)
+        @test JuMP.termination_status(model) == MOI.OPTIMAL
+        @test _schur(model) isa schur
+        @test _direction(model) isa direction
+        JuMP.set_optimizer(model, MadSDP.Optimizer)
+        JuMP.set_silent(model)
+    end
+    # `HKM` with a sparse Schur complement
+    sparse_model = _chain(40)
+    JuMP.set_attribute(sparse_model, "direction", MadSDP.HKM())
+    JuMP.optimize!(sparse_model)
+    @test JuMP.termination_status(sparse_model) == MOI.OPTIMAL
+    @test _schur(sparse_model) isa MadSDP.AugmentedKKTWorkspace
     # The number of variables is large compared to the number in each block
     model = _chain(40)
     JuMP.@constraint(model, JuMP.all_variables(model)[1:2] .>= 0)
@@ -243,6 +271,7 @@ _schur(model) = JuMP.unsafe_backend(model).solver.inner.schur
     JuMP.optimize!(model)
     @test JuMP.termination_status(model) == MOI.OPTIMAL
     @test _schur(model) isa MadSDP.RootKKTWorkspace
+    @test _direction(model) isa MadSDP.NT
     lro = JuMP.unsafe_backend(model).model
     @test MadSDP._root_cost(lro) ≈ 1 + 1 + 3^2 + 40 * (2^2 * 3 + 4 * 2 * 2^3)
     # `DenseCholesky` does not support equalities and second-order cones
@@ -251,6 +280,7 @@ _schur(model) = JuMP.unsafe_backend(model).solver.inner.schur
     JuMP.optimize!(model)
     @test JuMP.termination_status(model) == MOI.OPTIMAL
     @test _schur(model) isa MadSDP.RootKKTWorkspace
+    @test _direction(model) isa MadSDP.NT
     model = _chain(1)
     JuMP.@constraint(
         model,
@@ -259,6 +289,7 @@ _schur(model) = JuMP.unsafe_backend(model).solver.inner.schur
     JuMP.optimize!(model)
     @test JuMP.termination_status(model) == MOI.OPTIMAL
     @test _schur(model) isa MadSDP.RootKKTWorkspace
+    @test _direction(model) isa MadSDP.NT
 end
 
 end
