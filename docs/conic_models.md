@@ -15,7 +15,10 @@ before MOI queries `LowRankOpt.support_cone`. The `DualCentering` algorithm
 requires PSD blocks and opts out of nonnegative and equality rows.
 
 MadSDP keeps equality multipliers outside the barrier calculation. The
-default NT method uses `RootKKT()`: a sparse augmented system containing
+default NT method uses `RootKKT()` if the model has equality rows or SOC
+blocks. Otherwise, it uses `DenseCholesky()` unless the estimated cost of
+`RootKKT()` is less than half of it. `RootKKT()` solves a sparse augmented
+system containing
 scaled cone directions and equality rows. It avoids normal equations and
 recovers the cone directions directly. `AugmentedKKT()` assembles the
 weighted Schur block of the PSD and nonnegative cones instead and also
