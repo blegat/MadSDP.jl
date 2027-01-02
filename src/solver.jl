@@ -216,9 +216,9 @@ function dual_objective(solver::MadSDPSolver)
     return -_cone_objective(solver) + solver.model.objective_constant
 end
 
-# Barrier parameter ν = Σ n_i + n_scalar.
+# Barrier parameter ν = Σ n_i + n_scalar + 2 n_soc.
 function _barrier_dim(solver)
-    return total_dim(solver.blocks) + solver.n_scalar + length(solver.soc)
+    return total_dim(solver.blocks) + solver.n_scalar + 2length(solver.soc)
 end
 
 # Σ tr(X_i S_i) + dot(x, z).
@@ -253,11 +253,12 @@ function _set_dual_slacks!(solver::MadSDPSolver)
     return
 end
 
-# The identity `e = (1, 0, …, 0)` of the Lorentz cones.
+# Multiple `√2 scale e` of the identity `e = (1, 0, …, 0)` of the Lorentz
+# cones: for a 2 × 2 PSD block, it corresponds to `scale * I`.
 function _soc_identity!(solver::MadSDPSolver{T}, X, scale) where {T}
     for b in solver.soc
         fill!(X(b), zero(T))
-        X(b)[1] = scale
+        X(b)[1] = sqrt(T(2)) * scale
     end
     return
 end

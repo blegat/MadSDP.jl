@@ -65,11 +65,8 @@ function LRO.support_cone(::Type{Solver}, S)
 end
 function LRO.support_cone(
     ::Type{<:Union{RootKKT,AugmentedKKT}},
-    ::Type{MOI.Zeros},
+    ::Type{<:Union{MOI.Zeros,MOI.SecondOrderCone}},
 )
-    return true
-end
-function LRO.support_cone(::Type{RootKKT}, ::Type{MOI.SecondOrderCone})
     return true
 end
 LRO.support_cone(::Type{<:DualCentering}, ::Type{MOI.Nonnegatives}) = false

@@ -259,8 +259,9 @@ abstract type AbstractInitialPoint end
     ScaledIdentity()
     ScaledIdentity(β)
 
-`X = S = β I`, `x = z = β` and `y = 0`. With no argument, choose `β`
-from the norms of the data. An explicit scale must be finite and positive.
+`X = S = β I`, `x = z = β` and `y = 0`. The second-order cones start at
+`√2 β (1, 0, …, 0)`. With no argument, choose `β` from the norms of the data.
+An explicit scale must be finite and positive.
 """
 struct ScaledIdentity{T} <: AbstractInitialPoint
     scale::T
@@ -381,10 +382,11 @@ end
         options...,
     )
 
-Normal equations of the PSD and nonnegative cones with the equality rows of
-the model kept explicit, solved with a sparse symmetric indefinite
-factorization by `linear_solver`, a MadNLP linear solver. The
-remaining keywords are options of `linear_solver`.
+Normal equations of the PSD and nonnegative cones with the equality and
+second-order cone rows of the model kept explicit, solved with a sparse
+symmetric indefinite factorization by `linear_solver`, a MadNLP linear solver.
+The second-order cones use their NT scaling whichever direction is chosen for
+the PSD blocks. The remaining keywords are options of `linear_solver`.
 
 In the equilibrated system, the rows of the free variables and equalities are
 regularized by `hessian_regularization`, `eps(T)` by default, if their diagonal

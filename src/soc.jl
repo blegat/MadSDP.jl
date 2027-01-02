@@ -1,5 +1,6 @@
 # Lorentz-cone Jordan algebra, with e = (1,0,...) and Euclidean pairing.
-# Its central path has s ∘ z = μe and dot(s,z) = μ.
+# The barrier `-log(x₁² - ‖x₂‖²)` has degree 2, like a 2 × 2 PSD block or two
+# nonnegative scalars. Its central path has s ∘ z = 2μe and dot(s,z) = 2μ.
 function _soc_det(x)
     return (x[1]-LinearAlgebra.norm(view(x, 2:length(x))))*(
         x[1]+LinearAlgebra.norm(view(x, 2:length(x)))
@@ -124,7 +125,8 @@ function prepare_soc!(b::SOCBlock)
     _soc_power!(b.work1, b.work2, true)
     _soc_quadratic_matrix!(b.Gi, b.work1)
     LinearAlgebra.mul!(b.lambda, b.G, b.S)
-    return true
+    # Roundoff can put `λ` on the boundary, where its inverse is not finite.
+    return _soc_interior(b.lambda)
 end
 function soc_correction!(b::SOCBlock)
     LinearAlgebra.mul!(b.work1, b.Gi, b.delX)
