@@ -43,6 +43,18 @@ import MathOptInterface as MOI
     @test b.Gi*b.X ≈ b.G*b.S
     @test b.G*b.Gi ≈ I(3)
     @test dot(b.lambda, b.lambda) ≈ dot(b.X, b.S)
+    b = MadSDP.SOCBlock(model, LRO.SOCIndex(1), MadSDP.HKM())
+    b.X .= x
+    b.S .= y
+    @test MadSDP.prepare_soc!(b)
+    J = Diagonal([1, -1, -1])
+    Si = J * y / MadSDP._soc_det(y)
+    @test b.G' * b.G ≈ x * Si' + Si * x' - dot(x, y) / MadSDP._soc_det(y) * J
+    @test b.G' * b.G * y ≈ x
+    @test b.G' * MadSDP._soc_target!(out, b, 0.1, false) ≈ 0.2Si - x
+    b.X .= [1, 2, 0]
+    @test !MadSDP.prepare_soc!(b)
+    b = MadSDP.SOCBlock(model, LRO.SOCIndex(1))
     # Roundoff puts `λ` out of the cone for these interior points.
     b.X .= [1.0000000000001, 1, 0]
     b.S .= [1000.0000000010001, -600, 800]
@@ -67,10 +79,15 @@ end
 
 # With `[a b; b c] ↔ ((a + c) / √2, (a - c) / √2, √2 b)`, the PSD and
 # second-order cones and their inner products are the same.
-@testset "Same iterates as the isometric 2 × 2 PSD block" begin
+@testset "Same iterates as the isometric 2 × 2 PSD block: $direction" for direction in
+                                                                          (
+    MadSDP.NT(),
+    MadSDP.HKM(),
+)
     solutions = map((false, true)) do soc
         m = JuMP.Model(MadSDP.Optimizer)
         JuMP.set_silent(m)
+        JuMP.set_attribute(m, "direction", direction)
         JuMP.set_attribute(m, "max_iter", 3)
         JuMP.set_attribute(m, "initial_point", MadSDP.ScaledIdentity(10.0))
         JuMP.@variable(m, x[1:2])

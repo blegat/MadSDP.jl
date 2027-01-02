@@ -4,7 +4,17 @@
 # `PrimalVector`. The algorithm is assembled from the components of
 # `components.jl`; this file contains what all algorithms share.
 
-mutable struct MadSDPSolver{T,M,W,B<:SDPBlock{T},A<:AbstractAlgorithm,AS,I,SW}
+mutable struct MadSDPSolver{
+    T,
+    M,
+    W,
+    B<:SDPBlock{T},
+    C<:SOCBlock{T},
+    A<:AbstractAlgorithm,
+    AS,
+    I,
+    SW,
+}
     model::M                            # original native NLPModels model
     workspace::W                        # transformed maps and buffers
     algorithm::A
@@ -12,7 +22,7 @@ mutable struct MadSDPSolver{T,M,W,B<:SDPBlock{T},A<:AbstractAlgorithm,AS,I,SW}
     initial_point::I
     schur::SW                           # workspace of the Schur solver
     blocks::Vector{B}
-    soc::Vector{SOCBlock{T}}
+    soc::Vector{C}
     equality::EqualityBlock{T}
     y::Vector{T}                        # native free-variable iterate
     dely::Vector{T}
@@ -130,6 +140,11 @@ function MadSDPSolver(
     blocks = B[
         SDPBlock{T}(algorithm, LRO.side_dimension(model, LRO.MatrixIndex(i))) for i in 1:nblocks
     ]
+    soc_direction = _soc_direction(algorithm)
+    soc = SOCBlock{T,typeof(soc_direction)}[
+        SOCBlock(model, i, soc_direction) for
+        i in LRO.second_order_indices(model)
+    ]
     m = model.meta.nvar
     vec_m() = zeros(T, m)
     vec_s() = zeros(T, n_scalar)
@@ -151,7 +166,7 @@ function MadSDPSolver(
         initial_point,
         schur_workspace(schur, T, m, workspace),
         blocks,
-        [SOCBlock(model, i) for i in LRO.second_order_indices(model)],
+        soc,
         EqualityBlock{T}(length(model.d_eq)),
         vec_m(),
         vec_m(),
@@ -188,6 +203,10 @@ function MadSDPSolver(
 end
 
 check_model(::AbstractAlgorithm, _) = nothing
+
+# Only `PrimalDual` supports second-order cones.
+_soc_direction(::AbstractAlgorithm) = NT()
+_soc_direction(algorithm::PrimalDual) = algorithm.direction
 
 # Constant part of the Lagrangian paired with positive cone multipliers.
 function _cone_objective(solver::MadSDPSolver{T}) where {T}

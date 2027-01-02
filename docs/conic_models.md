@@ -39,9 +39,9 @@ The native derivative of `C - sum(A[j] * y[j])` is `-A`.
 
 ## Native SOC blocks
 
-`RootKKT()` and `AugmentedKKT()` handle Lorentz cones directly with NT
-scaling, Lorentz Jordan products, and analytic boundary steps. With HKM
-directions, only the PSD blocks use HKM. The barrier of a SOC has degree two
+`RootKKT()` and `AugmentedKKT()` handle Lorentz cones directly with the
+same direction as the PSD blocks, Lorentz Jordan products, and analytic
+boundary steps. As for PSD blocks, HKM requires `AugmentedKKT()`. The barrier of a SOC has degree two
 whatever its dimension, like a `2 × 2` PSD block or two nonnegative scalars:
 the central path has `dot(X, S) = 2μ` with the Euclidean pairing. MOI can
 bridge a rotated cone to a standard Lorentz cone and map its dual back.
