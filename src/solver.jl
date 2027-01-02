@@ -95,10 +95,10 @@ keyword arguments are the fields of [`MadSDPOptions`](@ref).
 The model may also be given as its `LRO.DualModel` adapter or as an
 `LRO.ModelWorkspace`, whose buffers are then reused.
 
-The solver starts from `x0` and `y0` of `model.meta`, which are set by
-`MOI.VariablePrimalStart` and `MOI.ConstraintDualStart`, if they are not zero. They
-must be strictly inside the cones. Otherwise, `initial_point` chooses the starting
-point.
+The solver starts from `model.meta.x0`, `model.meta.y0` and `model.slack_start`, which
+are set by `MOI.VariablePrimalStart`, `MOI.ConstraintDualStart` and
+`MOI.ConstraintPrimalStart`, if they are not all zero. They must be strictly inside
+the cones. Otherwise, `initial_point` chooses the starting point.
 
 For instance, the algorithm of `mc_psd` [HRVW96] for the max-cut
 relaxation is
@@ -329,32 +329,33 @@ function _dual_interior(solver::MadSDPSolver{T}) where {T}
            all(>(zero(T)), solver.z)
 end
 
-# Starts from `x0` and `y0` of the `meta` of the model and returns whether these are
-# given and strictly inside the cones. As they are zero if they are not given, the
-# identity is used for the multipliers of a cone that are zero.
+# Starts from the starting values of the model and returns whether these are given and
+# strictly inside the cones. They are zero if they are not given. In that case, the
+# slacks of a cone are computed from `y` and its multipliers are the identity.
 function _starting_values!(solver::MadSDPSolver{T}) where {T}
     meta = solver.model.meta
-    if iszero(meta.x0) && iszero(meta.y0)
+    slack_start = solver.model.slack_start
+    if iszero(meta.x0) && iszero(meta.y0) && iszero(slack_start)
         return false
     end
     copyto!(solver.y, meta.x0)
     _set_dual_slacks!(solver)
+    slacks = LRO.VectorizedConeVector(slack_start, solver.model.dim)
     multipliers = LRO.VectorizedConeVector(meta.y0, solver.model.dim)
     for (i, b) in enumerate(solver.blocks)
-        b.X .= .-multipliers[LRO.MatrixIndex(i)]
-        if iszero(b.X)
-            copyto!(b.X, LinearAlgebra.I)
-        end
+        _set_if_given!(b.S, slacks[LRO.MatrixIndex(i)], 1)
+        copyto!(b.X, LinearAlgebra.I)
+        _set_if_given!(b.X, multipliers[LRO.MatrixIndex(i)], -1)
     end
     _soc_identity!(solver, b -> b.X, one(T))
     for (i, b) in enumerate(solver.soc)
-        if !iszero(multipliers[LRO.SOCIndex(i)])
-            b.X .= .-multipliers[LRO.SOCIndex(i)]
-        end
+        _set_if_given!(b.S, slacks[LRO.SOCIndex(i)], 1)
+        _set_if_given!(b.X, multipliers[LRO.SOCIndex(i)], -1)
     end
+    fill!(solver.x, one(T))
     for k in eachindex(solver.x)
-        x = -multipliers[LRO.ScalarIndex][k]
-        solver.x[k] = iszero(x) ? one(T) : x
+        _set_if_given!(view(solver.z, k), view(slack_start, k), 1)
+        _set_if_given!(view(solver.x, k), view(meta.y0, k), -1)
     end
     solver.equality.eta .= multipliers[LRO.ScalarIndex][(solver.n_scalar+1):end]
     if !(_dual_interior(solver) && _multipliers_interior(solver))
@@ -365,6 +366,13 @@ function _starting_values!(solver::MadSDPSolver{T}) where {T}
         return false
     end
     return true
+end
+
+function _set_if_given!(x, start, scale)
+    if !iszero(start)
+        x .= scale .* start
+    end
+    return
 end
 
 function _multipliers_interior(solver::MadSDPSolver{T}) where {T}

@@ -86,6 +86,31 @@ end
     @test iszero(solver.equality.eta)
 end
 
+# The constraints are violated at `x = 0` so the slacks are needed
+@testset "Same iterates as ScaledIdentity" begin
+    iterates = map((false, true)) do start
+        model, _, c = build()
+        if start
+            for set_start in (JuMP.set_start_value, JuMP.set_dual_start_value)
+                # The start of the value of `x[1] >= 1` includes the constant
+                shift = set_start === JuMP.set_start_value ? 1 : 0
+                set_start(c.lower, 10 + shift)
+                set_start(c.soc, [10sqrt(2), 0, 0])
+                set_start(c.psd, 10 * Matrix(I, 2, 2))
+            end
+        else
+            initial_point = MadSDP.ScaledIdentity(10.0)
+            JuMP.set_attribute(model, "initial_point", initial_point)
+        end
+        JuMP.set_attribute(model, "max_iter", 3)
+        JuMP.optimize!(model)
+        solver = inner(model)
+        @test solver.iter == 3
+        return [solver.y; solver.x; solver.z; vec(only(solver.blocks).X)]
+    end
+    @test iterates[1] == iterates[2]
+end
+
 @testset "Starting values outside the cones: $cone" for cone in
                                                         (:lower, :soc, :psd)
     model, x, c = build()
