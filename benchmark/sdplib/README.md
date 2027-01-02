@@ -5,8 +5,8 @@ Tracks the results of several option sets of MadSDP on
 default options.
 
 * `models.jl`: the problems as JuMP models. The SDPA files hide some of the
-  structure, e.g., scalar constraints in the diagonal of a PSD block or low-rank
-  matrices, and some have no strictly feasible solution. This benchmark is about
+  structure, e.g., low-rank matrices, some have redundant constraints and some have
+  no strictly feasible solution. This benchmark is about
   well-written models so these are remodelled with
   [LowRankOpt](https://github.com/blegat/LowRankOpt.jl).
 * `options.jl`: the option sets.

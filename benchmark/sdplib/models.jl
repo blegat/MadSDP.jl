@@ -68,19 +68,6 @@ function maxcut(name)
     return model
 end
 
-# Box-constrained quadratic problem: the second half of the PSD block of the
-# SDPA file is diagonal, these are lower bounds.
-function box_qp(name)
-    C = constant_matrix(name)
-    n = size(C, 1) ÷ 2
-    model = JuMP.Model()
-    JuMP.@variable(model, y[1:n])
-    JuMP.@objective(model, Min, sum(y))
-    JuMP.@constraint(model, [i in 1:n], y[i] >= C[n+i, n+i])
-    rank_one_lmi(model, y, one_hots(n), C[1:n, 1:n])
-    return model
-end
-
 # Graph partitioning: `max ⟨C, X⟩ s.t. diag(X) = 1, ⟨e * e', X⟩ = 0, X ⪰ 0`.
 # No `X ≻ 0` is feasible but `X = N * Z * N'` with `Z ≻ 0` is, where the columns
 # `N[:, i] = e_i - e_n` for `i < n` span the orthogonal complement of `e`. Then
@@ -108,10 +95,14 @@ function equipartition(name)
     return graph_partitioning(C[1:(end-1), 1:(end-1)])
 end
 
+# `qpG` has a second diagonal block for the bounds `y[i] >= 0`. They are not
+# modelled because they are redundant: the diagonal of `C` is zero so
+# `Diagonal(y) - C ⪰ 0` already implies them. As the objective has no entry in
+# this block, `maxcut` drops it with the isolated vertices.
 const FAMILIES = [
     "mcp" => maxcut,
     "maxG" => maxcut,
-    "qpG" => box_qp,
+    "qpG" => maxcut,
     "equalG" => equipartition,
     "gpp" => graph_partitioning,
 ]
