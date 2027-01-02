@@ -3,6 +3,7 @@ using Test
 include("blocks.jl")
 include("termination.jl")
 include("identity_scale.jl")
+include("starting_values.jl")
 include("native_algorithms.jl")
 
 @testset "DualCentering" begin

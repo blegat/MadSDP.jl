@@ -87,11 +87,10 @@ end
     @test isapprox(MadSDP.dual_objective(s), 18.0; atol = 1e-3)
     # Same with the dual feasible start of `mc_psd`, the theoretical `A` of
     # (7.11) and the `MadNLPSchur` solver.
-    y0 = -(1 .+ vec(sum(abs, L / 4, dims = 1)))
+    model.meta.x0 .= -(1 .+ vec(sum(abs, L / 4, dims = 1)))
     s = MadSDPSolver(
         model;
         algorithm = DualCentering(A = nothing),
-        initial_point = InitialPoint([Matrix(1.0I, 4, 4)], y0),
         schur = MadNLPSchur(),
         tol = 1e-6,
         max_iter = 300,
@@ -103,14 +102,11 @@ end
 
 @testset "dual: infeasible initial point" begin
     model, _ = maxcut_model(ones(2, 2) - I)
-    @test_throws ErrorException solve!(
-        MadSDPSolver(
-            model;
-            algorithm = DualCentering(),
-            initial_point = InitialPoint([Matrix(1.0I, 2, 2)], [1.0, 1.0]),
-        );
-        verbose = false,
-    )
+    model.meta.x0 .= 1
+    solver = MadSDPSolver(model; algorithm = DualCentering())
+    @test_logs (:warn,) solve!(solver; verbose = false)
+    @test solver.status == MadNLP.SOLVE_SUCCEEDED
+    model.meta.x0 .= 0
     @test_throws ErrorException solve!(
         MadSDPSolver(
             model;
