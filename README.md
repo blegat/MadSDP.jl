@@ -163,7 +163,7 @@ Its native constraint types are:
 
  * `MOI.VectorAffineFunction{Float64}` in `MOI.Nonnegatives`
  * `MOI.VectorAffineFunction{Float64}` in `MOI.Zeros`, with `RootKKT()` or `AugmentedKKT()`
- * `MOI.VectorAffineFunction{Float64}` in `MOI.SecondOrderCone`, with `RootKKT()` or `AugmentedKKT()`
+ * `MOI.VectorAffineFunction{Float64}` in `MOI.SecondOrderCone` or `MOI.RotatedSecondOrderCone`, with `RootKKT()` or `AugmentedKKT()`
  * `MOI.VectorAffineFunction{Float64}` in `MOI.PositiveSemidefiniteConeTriangle`
 
 The supported constraint types follow the `schur`, `algorithm`, and `direction` options, so set them before adding constraints to let MOI bridge the others.

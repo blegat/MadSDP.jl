@@ -243,8 +243,8 @@ function _vector_step_lengths(solver, α::T, β::T, τ) where {T}
     α = min(α, T(τ) * _max_scalar_step(solver.x, solver.delx))
     β = min(β, T(τ) * _max_scalar_step(solver.z, solver.delz))
     for b in solver.soc
-        α = min(α, T(τ) * _soc_max_step(b.X, b.delX))
-        β = min(β, T(τ) * _soc_max_step(b.S, b.delS))
+        α = min(α, T(τ) * _soc_max_step(b.X, b.delX, b.rotated))
+        β = min(β, T(τ) * _soc_max_step(b.S, b.delS, b.rotated))
     end
     return α, β
 end

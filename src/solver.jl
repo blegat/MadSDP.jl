@@ -273,11 +273,16 @@ function _set_dual_slacks!(solver::MadSDPSolver)
 end
 
 # Multiple `√2 scale e` of the identity `e = (1, 0, …, 0)` of the Lorentz
-# cones: for a 2 × 2 PSD block, it corresponds to `scale * I`.
+# cones, which is `(scale, scale, 0, …, 0)` for rotated cones: for a 2 × 2 PSD
+# block, it corresponds to `scale * I`.
 function _soc_identity!(solver::MadSDPSolver{T}, X, scale) where {T}
     for b in solver.soc
         fill!(X(b), zero(T))
-        X(b)[1] = sqrt(T(2)) * scale
+        if b.rotated
+            X(b)[1] = X(b)[2] = scale
+        else
+            X(b)[1] = sqrt(T(2)) * scale
+        end
     end
     return
 end
