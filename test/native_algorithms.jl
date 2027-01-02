@@ -180,6 +180,7 @@ const CENTERINGS = (
     Mehrotra(; corrections = 2),
     Mehrotra(2; scale_residuals = true),
     AdaptiveMu(),
+    AdaptiveMu(; mehrotra_below = 0.9),
 )
 
 # Every combination of the components on the problems above.
@@ -247,6 +248,17 @@ const CENTERINGS = (
         solve!(solver; verbose = false)
         @test solver.status == MadNLP.SOLVE_SUCCEEDED
         @test isapprox(primal_obj(solver), -1.0; atol = 1e-5)
+    end
+    @testset "Mehrotra after a short step: $short" for short in (false, true)
+        centering = AdaptiveMu(; mehrotra_below = 0.5)
+        solver = MadSDPSolver(maxcut; centering)
+        MadSDP.initialize!(solver)
+        MadSDP.iterate!(solver)
+        solver.alpha = solver.beta = short ? 0.4 : 0.6
+        # Only set by `Mehrotra`
+        solver.sigma = NaN
+        MadSDP.iterate!(solver)
+        @test isnan(solver.sigma) == !short
     end
     @testset "Direction restored after a rejected correction" begin
         centering = Mehrotra(; corrections = 1)
