@@ -188,16 +188,21 @@ function iterate!(solver::MadSDPSolver{T}, a::PrimalDual, c::Mehrotra) where {T}
     return
 end
 
-# One iteration of `mc_psd` [HRVW96].
+# One iteration of `mc_psd` [HRVW96], or of `Mehrotra` after a short step.
 function iterate!(
     solver::MadSDPSolver{T},
     a::PrimalDual,
     c::AdaptiveMu,
 ) where {T}
-    _start_iteration!(solver, a) || return
-    _solve_directions!(solver, solver.mu, false)
-    α, β = step_lengths(a.step, solver)
-    _take_step!(solver, α, β)
+    if solver.iter > 0 && min(solver.alpha, solver.beta) < c.mehrotra_below
+        iterate!(solver, a, Mehrotra())
+        solver.status == MadNLP.REGULAR || return
+    else
+        _start_iteration!(solver, a) || return
+        _solve_directions!(solver, solver.mu, false)
+        _take_step!(solver, step_lengths(a.step, solver)...)
+    end
+    α, β = solver.alpha, solver.beta
     μ = c.ratio * total_complementarity(solver) / max(_barrier_dim(solver), 1)
     if min(α, β) < T(0.5)
         μ *= T(1.5)

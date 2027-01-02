@@ -229,7 +229,7 @@ function Mehrotra(
 end
 
 """
-    AdaptiveMu(initial_ratio = 1/4, ratio = 1/2)
+    AdaptiveMu(initial_ratio = 1/4, ratio = 1/2; mehrotra_below = 0)
 
 One linear solve per iteration targeting `μ`, which is updated after each
 step from `ratio * ⟨X, S⟩ / N` and the step lengths. This is the strategy
@@ -241,12 +241,19 @@ It is designed for a feasible start such as the [`InitialPoint`](@ref) of
 `μ` only decreases linearly, and the Schur complement can become too
 ill-conditioned to reach a tight tolerance; [`Mehrotra`](@ref) is more
 robust in that case.
+
+An iteration following a step length smaller than `mehrotra_below` is one of
+[`Mehrotra`](@ref). Its second-order correction gives longer steps far from the
+solution, while one linear solve is enough once the full step can be taken.
 """
 struct AdaptiveMu{T} <: AbstractCentering
     initial_ratio::T
     ratio::T
+    mehrotra_below::T
 end
-AdaptiveMu() = AdaptiveMu(0.25, 0.5)
+function AdaptiveMu(initial_ratio = 0.25, ratio = 0.5; mehrotra_below = 0.0)
+    return AdaptiveMu(promote(initial_ratio, ratio, mehrotra_below)...)
+end
 
 """
     AbstractInitialPoint
