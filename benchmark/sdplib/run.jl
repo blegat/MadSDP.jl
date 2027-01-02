@@ -16,6 +16,9 @@ const TIME_LIMIT = 30.0
 
 LinearAlgebra.BLAS.set_num_threads(1)
 
+problem_options(options::NamedTuple, model) = options
+problem_options(options::Function, model) = options(model)
+
 # `RootKKT` stores the coefficients of each block in a dense matrix.
 function too_large(options, problem)
     if !(get(options, :schur, nothing) isa MadSDP.RootKKT)
@@ -39,7 +42,7 @@ end
 # counted: only MadSDP is then solved again with the model it was given. The time
 # is the smallest one, which is the least sensitive to the noise. A problem that is
 # not solved is not run again.
-function solve(problem, options)
+function solve(model, problem, options)
     name = problem["problem"]
     madsdp = MadSDP.Optimizer()
     MOI.set(madsdp, MOI.Silent(), true)
@@ -47,7 +50,6 @@ function solve(problem, options)
     for (key, value) in pairs(options)
         MOI.set(madsdp, MOI.RawOptimizerAttribute(string(key)), value)
     end
-    model = build(name)
     JuMP.set_optimizer(model, () -> madsdp)
     JuMP.optimize!(model)
     row = Dict(
@@ -102,11 +104,15 @@ function changed(old, new)
 end
 
 function main(name, problems)
-    options = Dict(OPTIONS)[name]
+    option_set = Dict(OPTIONS)[name]
     # Compile everything first
     for problem in PROBLEMS
         if problem["problem"] in ("truss1", "control1", "gpp100")
-            solve(problem, options)
+            model = build(problem["problem"])
+            options = problem_options(option_set, model)
+            if !isnothing(options)
+                solve(model, problem, options)
+            end
         end
     end
     results = read_results(name)
@@ -115,11 +121,16 @@ function main(name, problems)
         if !isempty(problems) && !(p in problems)
             continue
         end
+        model = build(p)
+        options = problem_options(option_set, model)
+        if isnothing(options)
+            continue
+        end
         row = if too_large(options, problem)
             failure(p, "TOO_LARGE")
         else
             try
-                solve(problem, options)
+                solve(model, problem, options)
             catch err
                 @warn("$p failed", exception = err)
                 failure(p, "ERROR")

@@ -9,7 +9,8 @@ default options.
   no strictly feasible solution. This benchmark is about
   well-written models so these are remodelled with
   [LowRankOpt](https://github.com/blegat/LowRankOpt.jl).
-* `options.jl`: the option sets.
+* `options.jl`: the option sets. `mc_psd` is the algorithm of MCPSD: it is only run
+  on max-cut and graph partitioning, for which a strictly feasible start is known.
 * `results/`: one CSV file per option set, with the status, the residuals, the
   relative objective gap, the iterations and the time of each problem. All of them
   use the default tolerance.

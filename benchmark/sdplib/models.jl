@@ -51,6 +51,16 @@ function rank_one_lmi(model, y, factors, C)
     return JuMP.@constraint(model, JuMP.AffExpr[y; constant] in set)
 end
 
+# Gives a strictly feasible point to the option sets using it: `X` and `y` such
+# that `Diagonal(y[1:n]) - C` is diagonally dominant, as in `mc_psd`. The other
+# entries of `y` are zero.
+function set_feasible_start(model, X, C)
+    y = zeros(JuMP.num_variables(model))
+    y[axes(C, 1)] .= 1 .+ vec(sum(abs, C; dims = 1))
+    model.ext[:feasible_start] = ([X], y)
+    return
+end
+
 one_hots(n) = [LRO.one_hot(Float64, i, n) for i in 1:n]
 
 # Max-cut: `max ⟨C, X⟩ s.t. diag(X) = 1, X ⪰ 0`. An isolated vertex `i`
@@ -65,6 +75,7 @@ function maxcut(name)
     JuMP.@variable(model, y[1:size(C, 1)])
     JuMP.@objective(model, Min, sum(y) + isolated)
     rank_one_lmi(model, y, one_hots(length(y)), C)
+    set_feasible_start(model, Matrix(1.0 * LinearAlgebra.I, size(C)...), C)
     return model
 end
 
@@ -84,6 +95,9 @@ function graph_partitioning(C::Matrix)
     JuMP.@variable(model, y[1:n])
     JuMP.@objective(model, Min, sum(y))
     rank_one_lmi(model, y, [one_hots(n - 1); [ones(n - 1)]], reduced)
+    # `Z[i, i] = 1` and `⟨e * e', Z⟩ = 1`
+    Z = [(n * (i == j) - 1) / (n - 1) for i in 1:(n-1), j in 1:(n-1)]
+    set_feasible_start(model, Z, reduced)
     return model
 end
 
