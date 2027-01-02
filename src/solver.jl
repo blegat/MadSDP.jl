@@ -95,15 +95,20 @@ keyword arguments are the fields of [`MadSDPOptions`](@ref).
 The model may also be given as its `LRO.DualModel` adapter or as an
 `LRO.ModelWorkspace`, whose buffers are then reused.
 
+The solver starts from `x0` and `y0` of `model.meta`, which are set by
+`MOI.VariablePrimalStart` and `MOI.ConstraintDualStart`, if they are not zero. They
+must be strictly inside the cones. Otherwise, `initial_point` chooses the starting
+point.
+
 For instance, the algorithm of `mc_psd` [HRVW96] for the max-cut
 relaxation is
 ```julia
+model.meta.x0 .= -(1 .+ vec(sum(abs, L, dims = 1)))
 MadSDPSolver(
     model;
     direction = HKM(),
     step = CholeskyBacktrack(),
     centering = AdaptiveMu(),
-    initial_point = InitialPoint([I(n)], -(1 .+ vec(sum(abs, L, dims = 1)))),
 )
 ```
 and the dual method of [Nes25] is `MadSDPSolver(model; algorithm =
@@ -317,25 +322,55 @@ function initial_point!(solver::MadSDPSolver{T}, p::ScaledIdentity) where {T}
     return
 end
 
-function initial_point!(solver::MadSDPSolver{T}, p::InitialPoint) where {T}
-    copyto!(solver.y, p.y)
-    for (i, b) in enumerate(solver.blocks)
-        copyto!(b.X, p.X[i])
-    end
-    if isnothing(p.x)
-        fill!(solver.x, one(T))
-    else
-        copyto!(solver.x, p.x)
-    end
-    _soc_identity!(solver, b -> b.X, one(T))
-    _set_dual_slacks!(solver)
-    return
-end
-
 # Whether the primal cone slacks are strictly feasible, also factorizing them.
 function _dual_interior(solver::MadSDPSolver{T}) where {T}
     all(b -> _cholesky_factor!(b.Ls, b.S), solver.blocks) || return false
-    return all(>(zero(T)), solver.z)
+    return all(b -> _soc_interior(b.S, b.rotated), solver.soc) &&
+           all(>(zero(T)), solver.z)
+end
+
+# Starts from `x0` and `y0` of the `meta` of the model and returns whether these are
+# given and strictly inside the cones. As they are zero if they are not given, the
+# identity is used for the multipliers of a cone that are zero.
+function _starting_values!(solver::MadSDPSolver{T}) where {T}
+    meta = solver.model.meta
+    if iszero(meta.x0) && iszero(meta.y0)
+        return false
+    end
+    copyto!(solver.y, meta.x0)
+    _set_dual_slacks!(solver)
+    multipliers = LRO.VectorizedConeVector(meta.y0, solver.model.dim)
+    for (i, b) in enumerate(solver.blocks)
+        b.X .= .-multipliers[LRO.MatrixIndex(i)]
+        if iszero(b.X)
+            copyto!(b.X, LinearAlgebra.I)
+        end
+    end
+    _soc_identity!(solver, b -> b.X, one(T))
+    for (i, b) in enumerate(solver.soc)
+        if !iszero(multipliers[LRO.SOCIndex(i)])
+            b.X .= .-multipliers[LRO.SOCIndex(i)]
+        end
+    end
+    for k in eachindex(solver.x)
+        x = -multipliers[LRO.ScalarIndex][k]
+        solver.x[k] = iszero(x) ? one(T) : x
+    end
+    solver.equality.eta .= multipliers[LRO.ScalarIndex][(solver.n_scalar+1):end]
+    if !(_dual_interior(solver) && _multipliers_interior(solver))
+        @warn(
+            "The starting values are ignored because they are not strictly " *
+            "inside the cones.",
+        )
+        return false
+    end
+    return true
+end
+
+function _multipliers_interior(solver::MadSDPSolver{T}) where {T}
+    return all(b -> _cholesky_factor!(b.Ls, b.X), solver.blocks) &&
+           all(b -> _soc_interior(b.X, b.rotated), solver.soc) &&
+           all(>(zero(T)), solver.x)
 end
 
 function initial_point!(solver::MadSDPSolver{T}, p::DualShift) where {T}
@@ -361,13 +396,15 @@ function initial_point!(solver::MadSDPSolver{T}, p::DualShift) where {T}
     end
     return error(
         "MadSDP: could not find a primal interior point `y = -ρ 1` with ρ ≤ $(p.max_shift); " *
-        "use `InitialPoint` to give one.",
+        "give one as starting values.",
     )
 end
 
 function initialize!(solver::MadSDPSolver)
-    initial_point!(solver, solver.initial_point)
-    fill!(solver.equality.eta, 0)
+    if !_starting_values!(solver)
+        initial_point!(solver, solver.initial_point)
+        fill!(solver.equality.eta, 0)
+    end
     solver.iter = 0
     solver.status = MadNLP.REGULAR
     solver.start_time = time()

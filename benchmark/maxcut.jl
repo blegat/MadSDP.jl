@@ -39,15 +39,12 @@ function lro_model(L)
     )
 end
 
-# The algorithm of `mc_psd`, starting from its dual feasible point.
+# The algorithm of `mc_psd`, starting from its feasible point, see `madsdp`.
 function mc_psd_like(L)
-    X0 = [Matrix(1.0I, size(L)...)]
-    y0 = -(1 .+ vec(sum(abs, L, dims = 1)))
     return (
         direction = HKM(),
         step = CholeskyBacktrack(),
         centering = AdaptiveMu(),
-        initial_point = InitialPoint(X0, y0),
     )
 end
 
@@ -62,13 +59,12 @@ const CONFIGS = [
 # the gap by `|pobj| + |dobj| ≈ 2 |obj|`.
 const TOL = 2 * 10^-5.5
 
-function madsdp(L, config)
-    solver = MadSDPSolver(
-        lro_model(L);
-        tol = TOL,
-        schur = DenseCholesky(),
-        config...,
-    )
+function madsdp(L, config; start = false)
+    model = lro_model(L)
+    if start
+        model.meta.x0 .= -(1 .+ vec(sum(abs, L, dims = 1)))
+    end
+    solver = MadSDPSolver(model; tol = TOL, schur = DenseCholesky(), config...)
     time = @elapsed solve!(solver; verbose = false)
     return time, solver.iter, MadSDP.primal_objective(solver), solver.status
 end
@@ -99,13 +95,17 @@ function main(sizes)
     L = instance(50)
     mcpsd(L)
     for (_, config) in CONFIGS
-        madsdp(L, config(L))
+        madsdp(L, config(L); start = config === mc_psd_like)
     end
     for n in sizes
         L = instance(n)
         report(n, "MCPSD", mcpsd(L))
         for (name, config) in CONFIGS
-            report(n, name, madsdp(L, config(L)))
+            report(
+                n,
+                name,
+                madsdp(L, config(L); start = config === mc_psd_like),
+            )
         end
     end
     return

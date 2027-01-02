@@ -53,7 +53,7 @@ If `A` is `nothing`, it is set to the value `δ + ω*(2β / (1 - β)²)` of
 values `β = 0.2` and `A = 2` are the ones of the experiments of [Nes25, §9].
 
 The method needs a strictly feasible native iterate such as [`DualShift`](@ref),
-the default, or an [`InitialPoint`](@ref) whose `y` gives `S ≻ 0`. Scalar (LP)
+the default, or a starting `y` giving `S ≻ 0`. Scalar (LP)
 blocks are not supported yet.
 
 [Nes25] Nesterov, Yurii. "Asymmetric Long-Step Primal-Dual Interior-Point
@@ -236,9 +236,9 @@ step from `ratio * ⟨X, S⟩ / N` and the step lengths. This is the strategy
 of `mc_psd` [HRVW96], `N` being the sum of the sizes of the blocks. The
 initial `μ` is `initial_ratio * ⟨X, S⟩ / N`.
 
-It is designed for a feasible start such as the [`InitialPoint`](@ref) of
-`mc_psd`. From an infeasible start, the step lengths may stay below `1` so
-`μ` only decreases linearly, and the Schur complement can become too
+It is designed for a feasible start such as the one of `mc_psd`. From an
+infeasible start, the step lengths may stay below `1` so `μ` only decreases
+linearly, and the Schur complement can become too
 ill-conditioned to reach a tight tolerance; [`Mehrotra`](@ref) is more
 robust in that case.
 
@@ -258,7 +258,8 @@ end
 """
     AbstractInitialPoint
 
-Starting point. A subtype `I` implements `initial_point!(solver, I)`.
+Rule choosing the starting point if the model has no starting values. A subtype
+`I` implements `initial_point!(solver, I)`.
 """
 abstract type AbstractInitialPoint end
 
@@ -299,25 +300,6 @@ struct DualShift{T} <: AbstractInitialPoint
     max_shift::T
 end
 DualShift() = DualShift(1.0, 1e10)
-
-"""
-    InitialPoint(X, y; x = nothing)
-
-Starts from the PSD multipliers `X`, free variables `y` and primal slacks
-`S = C - A*(y)`, so the primal residual is zero if `S` is positive definite.
-The scalar multipliers `x` default to ones and `z = d - C_linᵀ y`.
-For instance, `X = I` and `y = -(1 .+ vec(sum(abs, L, dims = 1)))` is a
-feasible start for the max-cut bound `min -sum(y), -L-Diagonal(y) ⪰ 0`.
-"""
-struct InitialPoint{T,V} <: AbstractInitialPoint
-    X::Vector{Matrix{T}}
-    y::Vector{T}
-    x::V
-end
-function InitialPoint(X::Vector{<:AbstractMatrix}, y; x = nothing)
-    T = eltype(y)
-    return InitialPoint(Matrix{T}.(X), collect(y), x)
-end
 
 """
     AbstractSchurSolver

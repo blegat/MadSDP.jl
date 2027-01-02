@@ -108,12 +108,14 @@ The available components are:
 | `direction` | `MadSDP.NT()` (Nesterov–Todd) | `MadSDP.HKM()` |
 | `step` | `MadSDP.EigenStep()` | `MadSDP.EigenStep(τ; τ_min)`, `MadSDP.CholeskyBacktrack()` |
 | `centering` | `MadSDP.Mehrotra()` | `MadSDP.Mehrotra(σ_exponent; corrections, scale_residuals)`, `MadSDP.AdaptiveMu(; mehrotra_below)` |
-| `initial_point` | `MadSDP.ScaledIdentity()` for `PrimalDual` | `MadSDP.ScaledIdentity(scale)`, `MadSDP.DualShift()`, `MadSDP.InitialPoint(X, y; x)` |
+| `initial_point` | `MadSDP.ScaledIdentity()` for `PrimalDual` | `MadSDP.ScaledIdentity(scale)`, `MadSDP.DualShift()` |
 | `schur` | `MadSDP.RootKKT()` for `NT()`, `MadSDP.AugmentedKKT()` for `HKM()`, `MadSDP.DenseCholesky()` for `DualCentering` | `MadSDP.RootKKT(cone_hessian = true)`, `MadSDP.DenseCholesky()`, `MadSDP.MadNLPSchur(linear_solver)`, `MadSDP.QRSchur()` |
 
 The `direction`, `step`, and `centering` options configure the default `PrimalDual` algorithm. If you set `algorithm` explicitly, configure these components in `MadSDP.PrimalDual(; direction, step, centering)` instead.
 
 `DualCentering` uses `DualShift()` as its default initial point and currently supports only matrix blocks. `AdaptiveMu` is intended for a feasible starting point; `Mehrotra` is more robust for an infeasible start.
+
+MadSDP starts from the values set with `set_start_value` for the variables and `set_dual_start_value` for the constraints if they are strictly inside the cones. The variables without a starting value start at zero and the multipliers of the cones without one start at the identity. If no starting value is given, `initial_point` is the rule choosing the starting point.
 
 `ScaledIdentity()` chooses an initial scale from the problem data. Use `ScaledIdentity(scale)` to choose it explicitly: PSD primal and dual slack blocks start at `scale * I`, second-order cone primal and dual slack vectors start at `sqrt(2) * scale * (1, 0, …, 0)`, nonnegative scalar variables and their dual slacks start at `scale`, and equality multipliers start at zero. The scale must be finite and strictly positive. This controls the starting point, not the scaling of the problem itself.
 

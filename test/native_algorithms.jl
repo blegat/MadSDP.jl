@@ -216,17 +216,13 @@ const CENTERINGS = (
         end
     end
     # Dual feasible start of `mc_psd` for `min ⟨-L / 4, X⟩, diag(X) = 1`.
-    initial_point = InitialPoint(
-        [Matrix(1.0I, 4, 4)],
-        -(1 .+ vec(sum(abs, L / 4, dims = 1))),
-    )
+    maxcut.meta.x0 .= -(1 .+ vec(sum(abs, L / 4, dims = 1)))
     @testset "$schur" for schur in (DenseCholesky(), MadNLPSchur())
         solver = MadSDPSolver(
             maxcut;
             direction = HKM(),
             step = CholeskyBacktrack(),
             centering = AdaptiveMu(),
-            initial_point,
             schur,
         )
         solve!(solver; verbose = false)
@@ -235,19 +231,20 @@ const CENTERINGS = (
         # The native primal iterates stay feasible.
         @test solver.inf_pr < 1e-12
     end
-    @testset "InitialPoint with scalars" begin
-        solver = MadSDPSolver(
-            mixed;
-            direction = HKM(),
-            initial_point = InitialPoint(
-                [ones(1, 1)],
-                [-1.0, -1.0];
-                x = [0.5, 0.5],
-            ),
-        )
+    maxcut.meta.x0 .= 0
+    @testset "Starting values with scalars" begin
+        mixed.meta.x0 .= -1
+        mixed.meta.y0 .= [-0.5, -0.5, -1]
+        solver = MadSDPSolver(mixed; direction = HKM())
+        MadSDP.initialize!(solver)
+        @test solver.y == [-1, -1]
+        @test solver.x == [0.5, 0.5]
+        @test only(solver.blocks).X == ones(1, 1)
         solve!(solver; verbose = false)
         @test solver.status == MadNLP.SOLVE_SUCCEEDED
         @test isapprox(primal_obj(solver), -1.0; atol = 1e-5)
+        mixed.meta.x0 .= 0
+        mixed.meta.y0 .= 0
     end
     @testset "Mehrotra after a short step: $short" for short in (false, true)
         centering = AdaptiveMu(; mehrotra_below = 0.5)
