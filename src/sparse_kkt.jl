@@ -16,7 +16,8 @@ mutable struct SparseKKTSystem{T,LS}
     saved_rhs::Vector{T}
     refinement::Vector{T}
     trial::Vector{T}
-    initial_regularization::Vector{T}
+    initial_regularization::T           # of the rows with a zero diagonal
+    hessian_regularization::T           # of the rows with a nonzero one
     regularization::Vector{T}           # of the last factorization
 end
 
@@ -27,7 +28,9 @@ function SparseKKTSystem{T}(
     cols::Vector{Int},
     n::Integer,
     npositive::Integer,
-    regularization::Vector{T},
+    nregularized::Integer,
+    regularization::Real,
+    hessian_regularization::Real,
     linear_solver::Type,
     options::NamedTuple,
 ) where {T}
@@ -65,17 +68,10 @@ function SparseKKTSystem{T}(
         vector(),
         vector(),
         vector(),
-        regularization,
-        zero(regularization),
+        T(regularization),
+        T(hessian_regularization),
+        zeros(T, nregularized),
     )
-end
-
-# Regularization of the `m` free variables and of the `p` equalities.
-function _regularization(component, ::Type{T}, m, p, default) where {T}
-    return T[
-        fill(something(component.regularization, default), m)
-        fill(something(component.equality_regularization, sqrt(eps(T))), p)
-    ]
 end
 
 # Index in `matrix.nzval` of the entry `(i, j)`, or 0 if it is not stored.
@@ -121,16 +117,19 @@ end
 # with the inertia of a quasi-definite matrix. The first one is given by the
 # options of the component. It should be large enough for the matrix not to be
 # singular since linear solvers may not detect it but small enough for the
-# iterative refinement of `solve!` to correct its effect.
+# iterative refinement of `solve!` to correct its effect. Only the rows with a
+# nonzero diagonal can have small eigenvalues that the regularization would hide.
 function factorize!(sys::SparseKKTSystem{T}, opt::MadSDPOptions) where {T}
     fill!(sys.regularization, zero(T))
     n, npositive = length(sys.diagonal), sys.npositive
     for attempt in 1:(opt.max_schur_reg)
         for (i, old) in enumerate(sys.regularization)
-            new = if attempt == 1
-                sys.initial_regularization[i]
-            else
+            new = if attempt > 1
                 max(eps(T), 10old)
+            elseif iszero(sys.matrix.nzval[sys.diagonal[i]])
+                sys.initial_regularization
+            else
+                sys.hessian_regularization
             end
             sys.matrix.nzval[sys.diagonal[i]] +=
                 (i <= npositive ? 1 : -1) * (new - old)
