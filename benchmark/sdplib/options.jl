@@ -7,8 +7,9 @@ import MadNLP
 import MadSDP
 
 const OPTIONS = [
-    # What users get without setting any option, currently `RootKKT`
+    # What users get without setting any option
     "default" => (;),
+    "RootKKT" => (; schur = MadSDP.RootKKT()),
     "RootKKT-LDL" =>
         (; schur = MadSDP.RootKKT(linear_solver = MadNLP.LDLSolver)),
     "DenseCholesky" => (; schur = MadSDP.DenseCholesky()),

@@ -168,6 +168,8 @@ end
         JuMP.set_attribute(m, "direction", direction)
         JuMP.set_attribute(m, "max_iter", 3)
         JuMP.set_attribute(m, "initial_point", MadSDP.ScaledIdentity(10.0))
+        # The second-order cones always use NT
+        JuMP.set_attribute(m, "direction", MadSDP.NT())
         JuMP.@variable(m, x[1:2])
         r = sqrt(2)
         if rotated === true

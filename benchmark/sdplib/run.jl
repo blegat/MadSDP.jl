@@ -16,9 +16,9 @@ const TIME_LIMIT = 30.0
 
 LinearAlgebra.BLAS.set_num_threads(1)
 
-# These store the coefficients of each block in a dense matrix.
+# `RootKKT` stores the coefficients of each block in a dense matrix.
 function too_large(options, problem)
-    if get(options, :schur, nothing) isa MadSDP.DenseCholesky
+    if !(get(options, :schur, nothing) isa MadSDP.RootKKT)
         return false
     end
     m, side = parse(Int, problem["m"]), parse(Int, problem["largest_side"])

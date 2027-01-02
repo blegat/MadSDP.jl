@@ -105,17 +105,19 @@ The available components are:
 | Option | Default | Alternatives |
 | --- | --- | --- |
 | `algorithm` | `MadSDP.PrimalDual()` | `MadSDP.DualCentering()` |
-| `direction` | `MadSDP.NT()` (Nesterov–Todd) | `MadSDP.HKM()` |
+| `direction` | `MadSDP.HKM()` or `MadSDP.NT()` (Nesterov–Todd) depending on the model | `MadSDP.HKM()`, `MadSDP.NT()` |
 | `step` | `MadSDP.EigenStep()` | `MadSDP.EigenStep(τ; τ_min)`, `MadSDP.CholeskyBacktrack()` |
 | `centering` | `MadSDP.Mehrotra()` | `MadSDP.Mehrotra(σ_exponent; corrections, scale_residuals)`, `MadSDP.AdaptiveMu(; mehrotra_below)` |
 | `initial_point` | `MadSDP.ScaledIdentity()` for `PrimalDual` | `MadSDP.ScaledIdentity(scale)`, `MadSDP.DualShift()`, `MadSDP.InitialPoint(X, y; x)` |
-| `schur` | `MadSDP.RootKKT()` for `NT()`, `MadSDP.AugmentedKKT()` for `HKM()`, `MadSDP.DenseCholesky()` for `DualCentering` | `MadSDP.RootKKT(cone_hessian = true)`, `MadSDP.DenseCholesky()`, `MadSDP.MadNLPSchur(linear_solver)`, `MadSDP.QRSchur()` |
+| `schur` | `MadSDP.DenseCholesky()`, or `MadSDP.RootKKT()` for `NT()` and `MadSDP.AugmentedKKT()` for `HKM()` | `MadSDP.RootKKT(cone_hessian = true)`, `MadSDP.DenseCholesky()`, `MadSDP.MadNLPSchur(linear_solver)`, `MadSDP.QRSchur()` |
 
 The `direction`, `step`, and `centering` options configure the default `PrimalDual` algorithm. If you set `algorithm` explicitly, configure these components in `MadSDP.PrimalDual(; direction, step, centering)` instead.
 
 `DualCentering` uses `DualShift()` as its default initial point and currently supports only matrix blocks. `AdaptiveMu` is intended for a feasible starting point; `Mehrotra` is more robust for an infeasible start.
 
 `ScaledIdentity()` chooses an initial scale from the problem data. Use `ScaledIdentity(scale)` to choose it explicitly: PSD primal and dual slack blocks start at `scale * I`, second-order cone primal and dual slack vectors start at `sqrt(2) * scale * (1, 0, …, 0)`, nonnegative scalar variables and their dual slacks start at `scale`, and equality multipliers start at zero. The scale must be finite and strictly positive. This controls the starting point, not the scaling of the problem itself.
+
+By default, `schur` and `direction` depend on the model. If it has equality constraints or second-order cones, or if its PSD blocks share few enough variables for the estimated cost of a sparse KKT system to be less than half the one of a dense factorization, the default is `RootKKT()` with `NT()`. Otherwise, it is `DenseCholesky()` with `HKM()`, which takes about as many iterations as `NT()` but each of them is cheaper. If only `schur` is set, the direction is `NT()`. If only `direction` is set to `HKM()`, the sparse KKT component is `AugmentedKKT()`. `DualCentering` uses `DenseCholesky()`.
 
 `RootKKT()` and `AugmentedKKT()` solve sparse augmented KKT systems with MadNLP's linear solvers, `MadNLP.MumpsSolver` by default, selected with the `linear_solver` keyword. They keep equality constraints outside the barrier with free multipliers. They also handle second-order cones natively, with the same `direction` as the PSD blocks. `RootKKT(cone_hessian = true)` uses the NT Hessian of a PSD block instead of its square root when it is sparser. See [docs/conic_models.md](docs/conic_models.md) for the details.
 
